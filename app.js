@@ -24,7 +24,9 @@ function b64decode(b64) {
 }
 
 // ---------------------------------------------------------------- constants & state
-const LS = { settings: 'psa.settings', local: 'psa.localData', view: 'psa.view', filters: 'psa.filters', psaToken: 'psa.psaApiToken' };
+const LS = { settings: 'psa.settings', local: 'psa.localData', view: 'psa.view', filters: 'psa.filters', sort: 'psa.sort', psaToken: 'psa.psaApiToken' };
+const EMPTY_FILTERS = { q: '', status: '', sub: '', agent: '', plan: '', auto: '', grade: '', year: '', stage: '', photo: '' };
+const MORE_FILTERS = ['plan', 'auto', 'grade', 'year', 'stage', 'photo']; // 收在「篩選 / 排序」選單裡的
 
 const DEFAULT_STAGES = [
   { id: 'to_agent', name: '寄給代送' },
@@ -57,7 +59,8 @@ const state = {
   savedRev: 0,     // 已儲存的版本
   saving: false,
   view: localStorage.getItem(LS.view) || 'table',
-  filters: Object.assign({ q: '', status: '', sub: '', agent: '' }, readJSON(LS.filters) || {}),
+  filters: Object.assign({ ...EMPTY_FILTERS }, readJSON(LS.filters) || {}),
+  sort: Object.assign({ key: '', dir: 'asc' }, readJSON(LS.sort) || {}),
 };
 const isDirty = () => state.rev !== state.savedRev;
 const mobileMQ = matchMedia('(max-width: 720px)');
@@ -528,6 +531,15 @@ function filteredCards() {
     if (f.status && p.status !== f.status) return false;
     if (f.sub && (f.sub === '__none' ? !!s : c.submissionId !== f.sub)) return false;
     if (f.agent && (f.agent === '__direct' ? !!(s && s.agent) : (s?.agent || '') !== f.agent)) return false;
+    if (f.plan && (f.plan === '__none' ? !!s?.service : (s?.service || '') !== f.plan)) return false;
+    if (f.auto && (f.auto === 'yes') !== !!c.auto) return false;
+    if (f.grade) {
+      const g = normGrade(c.grade);
+      if (f.grade === '__graded' ? !g : f.grade === '__ungraded' ? !!g : g !== f.grade) return false;
+    }
+    if (f.year && String(c.year || '').trim() !== f.year) return false;
+    if (f.stage && (f.stage === '__none' ? p.lastIdx !== -1 : (p.lastIdx < 0 || stages()[p.lastIdx].id !== f.stage))) return false;
+    if (f.photo && (f.photo === 'yes') !== !!viewSet(c)) return false;
     if (q) {
       const hay = [c.player, c.title, c.year, c.set, c.cardNo, c.limited, c.certNo, c.grade, c.autoGrade, c.note, c.auto ? '簽名 auto' : '', s?.name, s?.psaOrderNo, s?.agent, s?.service]
         .join(' ').toLowerCase();
@@ -535,6 +547,59 @@ function filteredCards() {
     }
     return true;
   });
+}
+
+// ---------------------------------------------------------------- sort
+const gradeNum = v => { const n = parseFloat(normGrade(v)); return isNaN(n) ? null : n; };
+const SORTS = {
+  player: ['球員', c => cardName(c).toLowerCase()],
+  year: ['年份', c => num(c.year) || null],
+  set: ['系列', c => (c.set || '').toLowerCase() || null],
+  batch: ['批次', c => subOf(c)?.name || null],
+  plan: ['送鑑定方案', c => subOf(c)?.service || null],
+  stage: ['目前階段', c => cardProgress(c).lastIdx],
+  last: ['最近一次更新日期', c => cardProgress(c).last],
+  since: ['卡在目前階段的天數', c => cardProgress(c).sinceLast],
+  total: ['總天數', c => cardProgress(c).total],
+  grade: ['卡片分數', c => gradeNum(c.grade)],
+  autoGrade: ['簽名分數', c => gradeNum(c.autoGrade)],
+  fee: ['鑑定費', c => num(c.gradingFee) || null],
+  cert: ['PSA 編號', c => (certDigits(c.certNo) ? Number(certDigits(c.certNo)) : null)],
+};
+function sortGetter(key) {
+  if (key.startsWith('d:')) { const id = key.slice(2); return c => c.dates[id] || null; } // 某個階段的日期
+  return SORTS[key]?.[1];
+}
+function sortLabel(key) {
+  if (key.startsWith('d:')) return stages().find(s => s.id === key.slice(2))?.name || '日期';
+  return SORTS[key]?.[0] || '';
+}
+function sortCards(list) {
+  const { key, dir } = state.sort;
+  const get = key && sortGetter(key);
+  if (!get) return list;
+  const m = dir === 'desc' ? -1 : 1;
+  return list.map(c => [c, get(c)]).sort(([, a], [, b]) => {
+    if (a == null || a === '') return b == null || b === '' ? 0 : 1; // 空的永遠排最後
+    if (b == null || b === '') return -1;
+    return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'zh-Hant', { numeric: true })) * m;
+  }).map(([c]) => c);
+}
+function setSort(key, dir) {
+  state.sort = key ? { key, dir: dir || 'asc' } : { key: '', dir: 'asc' };
+  localStorage.setItem(LS.sort, JSON.stringify(state.sort));
+  render();
+}
+// 點表頭：小到大 → 大到小 → 取消
+function cycleSort(key) {
+  const s = state.sort;
+  if (s.key !== key) setSort(key, 'asc');
+  else if (s.dir === 'asc') setSort(key, 'desc');
+  else setSort('');
+}
+function sortTh(key, label, cls = '') {
+  const on = state.sort.key === key;
+  return `<th class="sortable${on ? ' sorted' : ''}${cls ? ' ' + cls : ''}" data-act="sort" data-sort="${esc(key)}" title="點一下排序">${label}<span class="sort-ind">${on ? (state.sort.dir === 'asc' ? '▲' : '▼') : ''}</span></th>`;
 }
 
 // ---------------------------------------------------------------- render
@@ -555,7 +620,8 @@ function render() {
   renderTopStats();
   renderFilterOptions();
 
-  const cards = filteredCards();
+  const cards = sortCards(filteredCards());
+  renderFilterMenu(cards.length);
   if (!state.data.cards.length) {
     main.innerHTML = `<div class="empty"><p>還沒有任何卡片。</p>
       <button class="primary" data-act="add">＋ 新增第一張卡片</button>
@@ -596,6 +662,41 @@ function renderFilterOptions() {
   $('#fAgent').value = f.agent;
   $('#fStatus').value = f.status;
   if ($('#fSearch').value !== f.q) $('#fSearch').value = f.q;
+}
+
+// 「篩選 / 排序」選單
+function renderFilterMenu(shown) {
+  const f = state.filters, d = state.data;
+  const opts = (key, list, extra = '') => {
+    const cur = f[key];
+    if (cur && !cur.startsWith('__') && !list.some(([v]) => v === cur)) list.push([cur, cur]); // 目前選的值一定要在選項裡
+    return extra + list.map(([v, t]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  };
+  const sel = (v, cur) => (v === cur ? ' selected' : '');
+  const plans = [...new Set(d.submissions.map(s => s.service).filter(Boolean))].sort().map(x => [x, x]);
+  const grades = [...new Set(d.cards.map(c => normGrade(c.grade)).filter(Boolean))].sort(gradeSort).map(g => [g, 'PSA ' + g]);
+  const years = [...new Set(d.cards.map(c => String(c.year || '').trim()).filter(Boolean))].sort().reverse().map(y => [y, y]);
+  const stageOpts = stages().map(s => [s.id, s.name]);
+  const sortKeys = [...Object.keys(SORTS), ...stages().map(s => 'd:' + s.id)];
+  const active = MORE_FILTERS.filter(k => f[k]).length;
+  $('#filterMenu > summary').innerHTML = `篩選 / 排序${active ? ` <span class="count-badge">${active}</span>` : ''}${state.sort.key ? ' <span class="sort-ind">⇅</span>' : ''} ▾`;
+  const pop = $('#filterPop');
+  pop.innerHTML = `
+    <div class="fgrid">
+      <label>送鑑定方案<select data-f="plan"><option value="">全部</option><option value="__none"${sel('__none', f.plan)}>（沒填方案）</option>${opts('plan', plans)}</select></label>
+      <label>簽名<select data-f="auto"><option value="">全部</option><option value="yes"${sel('yes', f.auto)}>只看簽名卡</option><option value="no"${sel('no', f.auto)}>非簽名卡</option></select></label>
+      <label>卡片分數<select data-f="grade"><option value="">全部</option><option value="__graded"${sel('__graded', f.grade)}>已出分</option><option value="__ungraded"${sel('__ungraded', f.grade)}>還沒出分</option>${opts('grade', grades)}</select></label>
+      <label>年份<select data-f="year"><option value="">全部</option>${opts('year', years)}</select></label>
+      <label>目前階段<select data-f="stage"><option value="">全部</option><option value="__none"${sel('__none', f.stage)}>尚未開始</option>${opts('stage', stageOpts)}</select></label>
+      <label>照片<select data-f="photo"><option value="">全部</option><option value="yes"${sel('yes', f.photo)}>有照片</option><option value="no"${sel('no', f.photo)}>沒有照片</option></select></label>
+    </div>
+    <div class="fsort">
+      <label>排序<select data-sortkey><option value="">預設（新增順序）</option>${sortKeys.map(k => `<option value="${esc(k)}"${sel(k, state.sort.key)}>${esc(sortLabel(k))}${k.startsWith('d:') ? ' 的日期' : ''}</option>`).join('')}</select></label>
+      <button type="button" data-sortdir${state.sort.key ? '' : ' disabled'}>${state.sort.dir === 'desc' ? '▼ 大到小 / 新到舊' : '▲ 小到大 / 舊到新'}</button>
+    </div>
+    <p class="muted small">表格的欄位標題也可以直接點來排序。沒有值的卡片永遠排在最後。</p>
+    <div class="ffoot"><span class="muted">顯示 <b>${shown}</b> / ${d.cards.length} 張</span>
+      <button type="button" data-clearall>清除全部篩選與排序</button></div>`;
 }
 
 function noMatch() {
@@ -643,9 +744,9 @@ function renderTable(cards) {
   if (!cards.length) return noMatch();
   const st = stages();
   let h = `<div class="table-wrap"><table class="grid"><thead><tr>
-    <th class="sticky-col">卡片</th><th>限量</th><th>簽名</th><th>批次 / 代送</th><th>送鑑定方案</th>
-    ${st.map((s, i) => `<th class="date-col${isCompact(i) ? ' compact' : ''}">${esc(s.name)}</th>`).join('')}
-    <th>天數</th><th>卡片分數</th><th>簽名分數</th><th>PSA 編號</th><th>鑑定費</th></tr></thead><tbody>`;
+    ${sortTh('player', '卡片', 'sticky-col')}<th>限量</th><th>簽名</th>${sortTh('batch', '批次 / 代送')}${sortTh('plan', '送鑑定方案')}
+    ${st.map((s, i) => sortTh('d:' + s.id, esc(s.name), 'date-col' + (isCompact(i) ? ' compact' : ''))).join('')}
+    ${sortTh('total', '天數')}${sortTh('grade', '卡片分數')}${sortTh('autoGrade', '簽名分數')}${sortTh('cert', 'PSA 編號')}${sortTh('fee', '鑑定費')}</tr></thead><tbody>`;
   for (const c of cards) h += tableRow(c);
   return h + '</tbody></table></div>';
 }
@@ -1385,7 +1486,7 @@ function csvHeader() {
 }
 function exportCsv() {
   const head = [...csvHeader(), ...CSV_COMPUTED];
-  const rows = filteredCards().map(c => {
+  const rows = sortCards(filteredCards()).map(c => {
     const s = subOf(c), p = cardProgress(c);
     return [c.id, c.player, c.title, c.year, c.set, c.cardNo, c.limited, c.auto ? 'Y' : '',
       s?.name, s?.agent, s?.service, s?.psaOrderNo, c.declaredValue, c.gradingFee,
@@ -1609,7 +1710,19 @@ menu.addEventListener('click', e => {
     settings: () => openSettings(false),
   })[b.dataset.menu]();
 });
-document.addEventListener('click', e => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+document.addEventListener('click', e => { for (const m of document.querySelectorAll('details.menu')) if (m.open && !m.contains(e.target)) m.open = false; });
+
+// 「篩選 / 排序」選單
+const fpop = $('#filterPop');
+fpop.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.f) { state.filters[t.dataset.f] = t.value; saveFilters(); render(); }
+  else if ('sortkey' in t.dataset) setSort(t.value, state.sort.dir);
+});
+fpop.addEventListener('click', e => {
+  if (e.target.closest('[data-sortdir]')) setSort(state.sort.key, state.sort.dir === 'asc' ? 'desc' : 'asc');
+  else if (e.target.closest('[data-clearall]')) { state.filters = { ...EMPTY_FILTERS }; saveFilters(); setSort(''); }
+});
 
 const main = $('#main');
 main.addEventListener('click', e => {
@@ -1628,7 +1741,8 @@ main.addEventListener('click', e => {
     case 'copyCert': copyText(t.dataset.cert).then(ok => toast(ok ? `已複製 PSA 編號 ${t.dataset.cert}` : '複製失敗，請手動選取', ok ? '' : 'err')); break;
     case 'extlink': break; // 讓連結自己開新分頁，不要觸發「編輯卡片」
     case 'viewPhotos': { const c = findCard(t.dataset.id); if (c) openViewer(c); break; }
-    case 'clearFilters': state.filters = { q: '', status: '', sub: '', agent: '' }; saveFilters(); render(); break;
+    case 'clearFilters': state.filters = { ...EMPTY_FILTERS }; saveFilters(); render(); break;
+    case 'sort': cycleSort(t.dataset.sort); break;
   }
 });
 // 表格內直接改日期

@@ -100,6 +100,24 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .menu-pop button:hover { background: var(--bg); }
 .menu-pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 
+/* 篩選 / 排序 */
+#filterMenu > summary { cursor: pointer; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); white-space: nowrap; }
+#filterMenu[open] > summary { border-color: var(--text); }
+.count-badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
+.filter-pop { left: 0; right: auto; width: 360px; padding: 12px; gap: 10px; }
+.filter-pop .fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.filter-pop label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.filter-pop select { width: 100%; min-width: 0; }
+.filter-pop .fsort { display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
+.filter-pop .fsort label { flex: 1; }
+.filter-pop .fsort button, .filter-pop .ffoot button { border: 1px solid var(--line); padding: 6px 10px; white-space: nowrap; }
+.filter-pop .ffoot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.filter-pop p { margin: 0; }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--accent); }
+th.sorted { color: var(--accent); }
+.sort-ind { font-size: 10px; margin-left: 3px; }
+
 main { padding: 0 16px 40px; padding-bottom: max(40px, env(safe-area-inset-bottom)); }
 .empty {
   background: var(--panel); border: 1px dashed var(--line); border-radius: var(--radius);
@@ -344,6 +362,11 @@ img.zoomable { cursor: zoom-in; }
   .toolbar #fSearch { order: 2; min-width: 0; flex: 1 1 100%; }
   .filters { order: 3; display: flex; gap: 6px; flex: 1 1 100%; }
   .filters select { flex: 1; min-width: 0; font-size: 13px; padding: 6px 4px; }
+  .filters { flex-wrap: wrap; }
+  #filterMenu { flex: 1 1 100%; position: static; }
+  #filterMenu > summary { text-align: center; }
+  .filter-pop { left: 12px; right: 12px; width: auto; top: auto; margin-top: 4px; }
+  .filter-pop select { font-size: 16px; padding: 6px; }
   .toolbar .spacer { display: none; }
   #btnAddCard { order: 4; flex: 1; }
   #btnSubs { order: 5; }
