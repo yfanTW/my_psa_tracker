@@ -60,7 +60,7 @@ function readJSON(key) {
 }
 
 function emptyData() {
-  return { version: 1, currency: 'NT$', stages: DEFAULT_STAGES.map(s => ({ ...s })), submissions: [], cards: [] };
+  return { version: 2, currency: 'NT$', stages: DEFAULT_STAGES.map(s => ({ ...s })), submissions: [], cards: [] };
 }
 function normalize(d) {
   d = d && typeof d === 'object' ? d : emptyData();
@@ -69,10 +69,15 @@ function normalize(d) {
   if (!Array.isArray(d.stages) || !d.stages.length) d.stages = DEFAULT_STAGES.map(s => ({ ...s }));
   if (!Array.isArray(d.submissions)) d.submissions = [];
   if (!Array.isArray(d.cards)) d.cards = [];
+  const migrateV2 = d.version < 2; // v1 只有「卡片名稱」（其實填的是球員）和一個分數
   d.cards.forEach(c => {
     if (!c.dates || typeof c.dates !== 'object') c.dates = {};
     if (!Array.isArray(c.photos)) c.photos = [];
+    if (migrateV2 && c.player === undefined) { c.player = c.title || ''; c.title = ''; }
+    c.player ??= '';
+    c.autoGrade ??= '';
   });
+  if (migrateV2) { d.version = 2; d._migrated = true; }
   return d;
 }
 
@@ -266,8 +271,9 @@ async function psaApi(path) {
   const text = await r.text();
   return text ? JSON.parse(text) : null;
 }
+const AUTO_RE = /AUTO(?:GRAPH)?\s*(?:GRADE)?\s*:?\s*(\d+(?:\.\d+)?)/;
 function psaGradeOf(cardGrade) {
-  const g = String(cardGrade || '').toUpperCase();
+  const g = String(cardGrade || '').toUpperCase().replace(AUTO_RE, '').replace(/[\/|,]\s*$/, '').trim();
   if (!g) return '';
   const m = g.match(/(\d+(?:\.\d+)?)\s*$/) || g.match(/(\d+(?:\.\d+)?)/);
   if (m) return m[1];
@@ -277,16 +283,21 @@ function psaGradeOf(cardGrade) {
 // 回傳 { info: 可帶入的欄位, images: [{kind, url}] }，只用 2 次 API
 async function psaLookup(certNo) {
   const cert = String(certNo || '').replace(/\D/g, '');
-  if (!cert) throw new Error('請先填證書號碼');
+  if (!cert) throw new Error('請先填 PSA 編號');
   const j = await psaApi(`GetByCertNumber/${cert}`);
   const pc = j && j.PSACert;
   if (!pc) throw new Error(`PSA 查不到證書 ${cert}${j?.ServerMessage ? `（${j.ServerMessage}）` : ''}`);
+  // 簽名分數：PSA 雙分數卡（卡片分數 + 簽名分數）。欄位名稱各版本不一，盡量都試
+  const autoRaw = pc.AutographGrade || pc.AutoGrade || pc.AutographCardGrade ||
+    (String(pc.CardGrade || '').toUpperCase().match(AUTO_RE) || String(pc.GradeDescription || '').toUpperCase().match(AUTO_RE) || [])[1] || '';
   const info = {
-    title: pc.Subject || '',
+    player: pc.Subject || '',
+    title: pc.Variety || '',
     year: pc.Year || '',
-    set: [pc.Brand, pc.Variety].filter(Boolean).join(' · '),
+    set: pc.Brand || '',
     cardNo: pc.CardNumber ? (String(pc.CardNumber).startsWith('#') ? pc.CardNumber : '#' + pc.CardNumber) : '',
     grade: psaGradeOf(pc.CardGrade),
+    autoGrade: autoRaw ? ((String(autoRaw).match(/\d+(?:\.\d+)?/) || [])[0] || String(autoRaw).toUpperCase()) : '',
   };
   let images = [];
   try {
@@ -315,10 +326,11 @@ async function psaSaveImages(card, images) {
   return added;
 }
 // 填入 PSA 資料：空白欄位才填；分數以 PSA 為準
+const PSA_FIELDS = ['player', 'title', 'year', 'set', 'cardNo', 'grade', 'autoGrade'];
 function applyPsaInfo(target, info) {
   const changed = [];
-  for (const k of ['title', 'year', 'set', 'cardNo']) if (info[k] && !String(target[k] || '').trim()) { target[k] = info[k]; changed.push(k); }
-  if (info.grade && info.grade !== target.grade) { target.grade = info.grade; changed.push('grade'); }
+  for (const k of ['player', 'title', 'year', 'set', 'cardNo']) if (info[k] && !String(target[k] || '').trim()) { target[k] = info[k]; changed.push(k); }
+  for (const k of ['grade', 'autoGrade']) if (info[k] && info[k] !== target[k]) { target[k] = info[k]; changed.push(k); }
   return changed;
 }
 
@@ -326,7 +338,7 @@ async function psaFetchAll() {
   if (!psaToken()) { toast('請先到「更多 → 設定」填入 PSA API Token', 'err'); openSettings(false); return; }
   const list = state.data.cards.filter(c => String(c.certNo || '').replace(/\D/g, '') &&
     !(c.photos || []).some(p => p.kind === 'psa_front' || p.kind === 'psa_back'));
-  if (!list.length) { toast('沒有需要抓的卡片（已有 PSA 圖片，或還沒填證書號碼）'); return; }
+  if (!list.length) { toast('沒有需要抓的卡片（已有 PSA 圖片，或還沒填PSA 編號）'); return; }
   const max = 50; // 每張用 2 次，免費額度每天 100 次
   const todo = list.slice(0, max);
   if (!confirm(`要從 PSA 抓 ${todo.length} 張卡片的資料和圖片嗎？${list.length > max ? `\n（共 ${list.length} 張，PSA 每天只能查約 50 張，剩下的明天再按一次）` : ''}\n空白的名稱、年份、系列、卡號會自動填入，分數以 PSA 為準。`)) return;
@@ -342,7 +354,7 @@ async function psaFetchAll() {
       imgs += added.length; ok++;
       markDirty();
     } catch (e) {
-      fails.push(`${c.title || c.certNo}：${e.message}`);
+      fails.push(`${cardName(c)}：${e.message}`);
       if (e.quota) break;
     }
   }
@@ -371,6 +383,13 @@ async function load() {
     }
     state.rev = state.savedRev = 0;
     setSync(settings.mode === 'local' ? '本機模式' : '已同步', 'ok');
+    if (state.data._migrated) {
+      delete state.data._migrated;
+      if (state.data.cards.length) {
+        markDirty();
+        toast('資料格式已更新：原本的「卡片名稱」已移到「球員」欄。確認沒問題後按「儲存」。', '', 8000);
+      }
+    }
   } catch (e) {
     console.error(e);
     setSync('載入失敗', 'err');
@@ -423,7 +442,8 @@ const stages = () => state.data.stages;
 const findCard = id => state.data.cards.find(c => c.id === id);
 const findSub = id => state.data.submissions.find(s => s.id === id);
 const subOf = c => (c.submissionId ? findSub(c.submissionId) : null);
-const cardSub = c => [c.year, c.set, c.cardNo].filter(Boolean).join(' · ');
+const cardName = c => c.player || c.title || '(未命名)';
+const cardSub = c => [c.player ? c.title : '', c.year, c.set, c.cardNo].filter(Boolean).join(' · ');
 const money = n => `${state.data.currency || ''}${(Math.round(n * 100) / 100).toLocaleString('zh-TW', { maximumFractionDigits: 2 })}`;
 const normGrade = g => String(g ?? '').replace(/^psa\s*/i, '').trim().toUpperCase();
 
@@ -467,7 +487,7 @@ function filteredCards() {
     if (f.sub && (f.sub === '__none' ? !!s : c.submissionId !== f.sub)) return false;
     if (f.agent && (f.agent === '__direct' ? !!(s && s.agent) : (s?.agent || '') !== f.agent)) return false;
     if (q) {
-      const hay = [c.title, c.year, c.set, c.cardNo, c.limited, c.certNo, c.grade, c.note, c.auto ? '簽名 auto' : '', s?.name, s?.psaOrderNo, s?.agent, s?.service]
+      const hay = [c.player, c.title, c.year, c.set, c.cardNo, c.limited, c.certNo, c.grade, c.autoGrade, c.note, c.auto ? '簽名 auto' : '', s?.name, s?.psaOrderNo, s?.agent, s?.service]
         .join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -542,7 +562,8 @@ function noMatch() {
 function badges(c, gradePrefix = '') {
   return (c.limited ? `<span class="badge">${esc(c.limited)}</span>` : '') +
     (c.auto ? '<span class="badge auto">簽名</span>' : '') +
-    (c.grade ? `<span class="badge grade">${gradePrefix}${esc(c.grade)}</span>` : '');
+    (c.grade ? `<span class="badge grade">${gradePrefix}${esc(c.grade)}</span>` : '') +
+    (c.autoGrade ? `<span class="badge grade-auto">簽名 ${esc(c.autoGrade)}</span>` : '');
 }
 function thumb(c, cls = 'thumb') {
   const p = coverPhoto(c);
@@ -557,7 +578,7 @@ function renderTable(cards) {
   let h = `<div class="table-wrap"><table class="grid"><thead><tr>
     <th class="sticky-col">卡片</th><th>限量</th><th>簽名</th><th>批次 / 代送</th>
     ${st.map(s => `<th class="date-col">${esc(s.name)}</th>`).join('')}
-    <th>天數</th><th>分數</th><th>證書號碼</th><th>成本</th></tr></thead><tbody>`;
+    <th>天數</th><th>卡片分數</th><th>簽名分數</th><th>PSA 編號</th><th>成本</th></tr></thead><tbody>`;
   for (const c of cards) h += tableRow(c);
   return h + '</tbody></table></div>';
 }
@@ -566,7 +587,7 @@ function tableRow(c) {
   const nPhotos = (c.photos || []).length;
   return `<tr class="st-${p.status}" data-id="${esc(c.id)}">
     <td class="sticky-col"><div class="cell-card">${thumb(c)}<div>
-      <button class="link" data-act="edit" data-id="${esc(c.id)}">${esc(c.title || '(未命名)')}</button>
+      <button class="link" data-act="edit" data-id="${esc(c.id)}">${esc(cardName(c))}</button>
       <div class="sub">${esc(cardSub(c))}${nPhotos ? ` · 📷${nPhotos}` : ''}</div></div></div></td>
     <td>${esc(c.limited)}</td>
     <td>${c.auto ? '<span class="badge auto">簽名</span>' : ''}</td>
@@ -577,6 +598,7 @@ function tableRow(c) {
     }).join('')}
     <td class="num c-days">${daysCell(p)}</td>
     <td>${c.grade ? `<span class="badge grade">${esc(c.grade)}</span>` : ''}</td>
+    <td>${c.autoGrade ? `<span class="badge grade-auto">${esc(c.autoGrade)}</span>` : ''}</td>
     <td>${esc(c.certNo)}</td>
     <td class="num">${cost ? money(cost) : ''}</td>
   </tr>`;
@@ -605,7 +627,7 @@ function renderMobileList(cards) {
     return `<article class="mcard st-${p.status}" data-act="edit" data-id="${esc(c.id)}">
       ${thumb(c, 'mthumb')}
       <div class="mbody">
-        <div class="t-title">${esc(c.title || '(未命名)')}</div>
+        <div class="t-title">${esc(cardName(c))}</div>
         <div class="sub">${esc(cardSub(c))}</div>
         <div class="badges">${badges(c, 'PSA ')}</div>
         <div class="mstage"><b>${esc(p.stageName)}</b>${cur ? ` · ${esc(cur.slice(5).replace('-', '/'))}` : ''}${p.total != null ? ` · 共 ${p.total} 天` : ''}</div>
@@ -635,7 +657,7 @@ function cardTile(c) {
   const stale = p.sinceLast != null && p.sinceLast >= 30;
   return `<article class="tile" draggable="true" data-act="edit" data-id="${esc(c.id)}">
     ${thumb(c, 'tthumb')}
-    <div class="t-title">${esc(c.title || '(未命名)')}</div>
+    <div class="t-title">${esc(cardName(c))}</div>
     <div class="sub">${esc(cardSub(c))}</div>
     <div class="badges">${badges(c, 'PSA ')}</div>
     <div class="t-foot"><span>${s ? esc(s.name) + ' · ' + esc(s.agent || '直送') : ''}</span>
@@ -662,23 +684,29 @@ function renderStatsView(cards) {
   const done = cards.map(cardProgress).filter(p => p.done);
   const avgDays = done.length ? Math.round(sum(done.map(p => p.total || 0)) / done.length) : null;
 
-  // 分數分布
-  const counts = new Map();
-  graded.forEach(c => { const g = normGrade(c.grade); counts.set(g, (counts.get(g) || 0) + 1); });
-  const entries = [...counts.entries()].sort((a, b) => gradeSort(a[0], b[0]));
-  const max = Math.max(1, ...entries.map(e => e[1]));
-  const gradeChart = entries.length ? `
-    <div class="bars" role="img" aria-label="分數分布長條圖">
-      ${entries.map(([g, n]) => `<div class="bar-col" data-tip="PSA ${esc(g)}：${n} 張（${Math.round(n / graded.length * 100)}%）">
+  // 分數分布（卡片分數、簽名分數各一張圖）
+  const gradeChart = (key, label) => {
+    const list = cards.filter(c => normGrade(c[key]));
+    const counts = new Map();
+    list.forEach(c => { const g = normGrade(c[key]); counts.set(g, (counts.get(g) || 0) + 1); });
+    const entries = [...counts.entries()].sort((a, b) => gradeSort(a[0], b[0]));
+    if (!entries.length) return null;
+    const max = Math.max(1, ...entries.map(e => e[1]));
+    const pct = n => Math.round(n / list.length * 100);
+    return `
+    <div class="bars" role="img" aria-label="${label}分布長條圖">
+      ${entries.map(([g, n]) => `<div class="bar-col" data-tip="${label} ${esc(g)}：${n} 張（${pct(n)}%）">
         <span class="bar-val">${n}</span>
         <div class="bar-track"><div class="bar" style="height:${(n / max) * 100}%"></div></div>
         <span class="bar-lab">${esc(g)}</span></div>`).join('')}
     </div>
     <details class="tbl-toggle"><summary>以表格顯示</summary>
-      <table class="list"><thead><tr><th>分數</th><th>張數</th><th>比例</th></tr></thead><tbody>
-      ${entries.map(([g, n]) => `<tr><td>PSA ${esc(g)}</td><td>${n}</td><td>${Math.round(n / graded.length * 100)}%</td></tr>`).join('')}
-      </tbody></table></details>`
-    : '<p class="muted">還沒有卡片出分。在卡片裡填「分數」後就會出現。</p>';
+      <table class="list"><thead><tr><th>${label}</th><th>張數</th><th>比例</th></tr></thead><tbody>
+      ${entries.map(([g, n]) => `<tr><td>${esc(g)}</td><td>${n}</td><td>${pct(n)}%</td></tr>`).join('')}
+      </tbody></table></details>`;
+  };
+  const cardChart = gradeChart('grade', '卡片分數') || '<p class="muted">還沒有卡片出分。在卡片裡填「卡片分數」後就會出現。</p>';
+  const autoChart = gradeChart('autoGrade', '簽名分數');
 
   // 依批次的費用
   const groups = new Map();
@@ -725,12 +753,15 @@ function renderStatsView(cards) {
     ${filtered ? '<p class="muted">目前只統計符合篩選條件的卡片。</p>' : ''}
     <div class="tiles">
       <div class="tile-stat"><span>已出分</span><b>${graded.length}</b><small>/ ${cards.length} 張</small></div>
-      <div class="tile-stat"><span>PSA 10 比例</span><b>${nums.length ? Math.round(tens / nums.length * 100) + '%' : '—'}</b><small>${tens} 張 10 分</small></div>
-      <div class="tile-stat"><span>平均分數</span><b>${nums.length ? (sum(nums) / nums.length).toFixed(1) : '—'}</b><small>不含 AUTH 等非數字</small></div>
+      <div class="tile-stat"><span>卡片 PSA 10 比例</span><b>${nums.length ? Math.round(tens / nums.length * 100) + '%' : '—'}</b><small>${tens} 張 10 分</small></div>
+      <div class="tile-stat"><span>卡片平均分數</span><b>${nums.length ? (sum(nums) / nums.length).toFixed(1) : '—'}</b><small>不含 AUTH 等非數字</small></div>
       <div class="tile-stat"><span>總花費</span><b>${money(totalCost)}</b><small>每張平均 ${money(cards.length ? totalCost / cards.length : 0)}</small></div>
       <div class="tile-stat"><span>完成平均</span><b>${avgDays ?? '—'}</b><small>天（${done.length} 張已完成）</small></div>
     </div>
-    <section class="panel"><h3>分數分布</h3>${gradeChart}</section>
+    <div class="chart-row">
+      <section class="panel"><h3>卡片分數分布</h3>${cardChart}</section>
+      ${autoChart ? `<section class="panel"><h3>簽名分數分布 <span class="muted small">（${cards.filter(c => normGrade(c.autoGrade)).length} 張簽名卡）</span></h3>${autoChart}</section>` : ''}
+    </div>
     <section class="panel"><h3>費用（依批次）</h3>
       <p class="muted small">送件費按每張卡加總；運費、代送費和其他費用填在批次上，按張數平均分攤到每張卡。</p>${costTable}</section>
     <section class="panel"><h3>代送比較</h3>${agentTable}</section>
@@ -766,9 +797,9 @@ function agentDatalist() {
 function openCard(id, template) {
   const isNew = !id;
   const c = id ? structuredClone(findCard(id)) : Object.assign({
-    id: uid('c'), title: '', year: '', set: '', cardNo: '', limited: '', auto: false,
+    id: uid('c'), player: '', title: '', year: '', set: '', cardNo: '', limited: '', auto: false,
     submissionId: state.filters.sub && state.filters.sub !== '__none' ? state.filters.sub : '',
-    declaredValue: '', gradingFee: '', grade: '', certNo: '', note: '', dates: {}, photos: [],
+    declaredValue: '', gradingFee: '', grade: '', autoGrade: '', certNo: '', note: '', dates: {}, photos: [],
   }, template || {});
   const st = stages();
   let photos = [...(c.photos || [])];
@@ -779,18 +810,21 @@ function openCard(id, template) {
   const root = openDialog(`
     <h2>${isNew ? '新增卡片' : '編輯卡片'}</h2>
     <div class="form-grid">
-      <label class="span2">卡片名稱 *<input name="title" value="${esc(c.title)}" placeholder="例：Shohei Ohtani"></label>
+      <label>球員 *<input name="player" value="${esc(c.player)}" placeholder="例：Shohei Ohtani"></label>
+      <label class="span2">卡片名稱<input name="title" value="${esc(c.title)}" placeholder="例：Rookie Auto / Refractor / Superfractor"></label>
       <label>年份<input name="year" value="${esc(c.year)}" inputmode="numeric" placeholder="2024"></label>
       <label>系列<input name="set" value="${esc(c.set)}" placeholder="Topps Chrome"></label>
       <label>卡號<input name="cardNo" value="${esc(c.cardNo)}" placeholder="#1"></label>
       <label>限量編號<input name="limited" value="${esc(c.limited)}" placeholder="23/99（非限量留空）"></label>
       <label class="check"><input type="checkbox" name="auto"${c.auto ? ' checked' : ''}> 簽名卡</label>
-      <label class="span2">送件批次<select name="submissionId">${subOptions(c.submissionId)}</select></label>
       <label>申報價值<input name="declaredValue" value="${esc(c.declaredValue)}" inputmode="decimal" placeholder="USD"></label>
+      <label class="span2">送件批次<select name="submissionId">${subOptions(c.submissionId)}</select></label>
       <label>送件費（這張）<input name="gradingFee" value="${esc(c.gradingFee)}" inputmode="decimal" placeholder="${esc(state.data.currency)}"></label>
-      <label>分數<input name="grade" value="${esc(c.grade)}" placeholder="10 / 9 / AUTH…"></label>
-      <label class="span2">證書號碼<input name="certNo" value="${esc(c.certNo)}" inputmode="numeric"></label>
-      <div class="psa-fetch"><button type="button" data-k="psa" title="用證書號碼從 PSA 帶入資料和圖片">從 PSA 抓取</button></div>
+      <label>卡片分數<input name="grade" value="${esc(c.grade)}" placeholder="10 / 9 / AUTH…"></label>
+      <label>簽名分數<input name="autoGrade" value="${esc(c.autoGrade)}" placeholder="簽名卡才需要，例：10"></label>
+      <span class="hide-sm"></span>
+      <label class="span2">PSA 編號<input name="certNo" value="${esc(c.certNo)}" inputmode="numeric"></label>
+      <div class="psa-fetch"><button type="button" data-k="psa" title="用 PSA 編號從 PSA 帶入資料和圖片">從 PSA 抓取</button></div>
     </div>
     <h3>各階段日期 <span class="muted">（沒記錄到就留空）</span></h3>
     <div class="stage-dates">${st.map(s => `
@@ -868,9 +902,9 @@ function openCard(id, template) {
     const v = n => $(`[name=${n}]`, root).value.trim();
     const out = {
       ...c,
-      title: v('title'), year: v('year'), set: v('set'), cardNo: v('cardNo'), limited: v('limited'),
+      player: v('player'), title: v('title'), year: v('year'), set: v('set'), cardNo: v('cardNo'), limited: v('limited'),
       auto: $('[name=auto]', root).checked, submissionId: sel.value === '__new' ? '' : sel.value,
-      declaredValue: v('declaredValue'), gradingFee: v('gradingFee'), grade: v('grade'), certNo: v('certNo'),
+      declaredValue: v('declaredValue'), gradingFee: v('gradingFee'), grade: v('grade'), autoGrade: v('autoGrade'), certNo: v('certNo'),
       note: $('[name=note]', root).value.trim(), dates: {}, photos: [...photos],
     };
     $$('input[data-stage]', root).forEach(i => { if (i.value) out.dates[i.dataset.stage] = i.value; });
@@ -879,7 +913,7 @@ function openCard(id, template) {
 
   root.onclick = async e => {
     const img = e.target.closest('img[data-view]');
-    if (img) { const p = photos[+img.dataset.view]; openLightbox(p, `${c.title} · ${PHOTO_KINDS[p.kind] || ''}`); return; }
+    if (img) { const p = photos[+img.dataset.view]; openLightbox(p, `${cardName(c)} · ${PHOTO_KINDS[p.kind] || ''}`); return; }
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.today) { $(`input[data-stage="${CSS.escape(t.dataset.today)}"]`, root).value = todayStr(); return; }
@@ -896,7 +930,7 @@ function openCard(id, template) {
           const { info, images } = await psaLookup($('[name=certNo]', root).value);
           // 填到表單上（空白欄位才填，分數以 PSA 為準）
           const form = {};
-          for (const k of ['title', 'year', 'set', 'cardNo', 'grade']) form[k] = $(`[name=${k}]`, root).value;
+          for (const k of PSA_FIELDS) form[k] = $(`[name=${k}]`, root).value;
           const changed = applyPsaInfo(form, info);
           changed.forEach(k => { $(`[name=${k}]`, root).value = form[k]; });
           const added = await psaSaveImages({ id: c.id, photos }, images);
@@ -915,7 +949,7 @@ function openCard(id, template) {
       case 'ok': {
         if (busy) { toast('照片還在上傳，請稍等'); return; }
         const out = collect();
-        if (!out.title) { toast('請填卡片名稱', 'err'); $('[name=title]', root).focus(); return; }
+        if (!out.player && !out.title) { toast('請填球員或卡片名稱', 'err'); $('[name=player]', root).focus(); return; }
         committed = true;
         if (isNew) state.data.cards.push(out);
         else state.data.cards[state.data.cards.findIndex(x => x.id === c.id)] = out;
@@ -927,7 +961,7 @@ function openCard(id, template) {
         break;
       }
       case 'del': {
-        if (!confirm(`確定刪除「${c.title}」？${photos.length + removed.length ? '\n這張卡的照片也會一起刪除。' : ''}`)) return;
+        if (!confirm(`確定刪除「${cardName(c)}」？${photos.length + removed.length ? '\n這張卡的照片也會一起刪除。' : ''}`)) return;
         committed = true;
         const allPhotos = [...photos, ...removed];
         state.data.cards = state.data.cards.filter(x => x.id !== c.id);
@@ -938,7 +972,7 @@ function openCard(id, template) {
       case 'dup': {
         if (busy) { toast('照片還在上傳，請稍等'); return; }
         const out = collect();
-        openCard(null, { ...out, id: uid('c'), grade: '', certNo: '', limited: '', photos: [], dates: { ...out.dates } });
+        openCard(null, { ...out, id: uid('c'), grade: '', autoGrade: '', certNo: '', limited: '', photos: [], dates: { ...out.dates } });
         toast('已複製（不含照片），修改後按「新增」');
         break;
       }
@@ -1135,7 +1169,7 @@ function openSettings(firstRun) {
       <div class="note-box">Token 只會存在<b>這個瀏覽器</b>的 localStorage，不會出現在網頁原始碼或公開的 repo。
         請用 Fine-grained token，只授權資料 repo、只開 <b>Contents：Read and write</b>。在公用電腦用完請按「登出」。</div>
     </div>
-    <h3>PSA 官方 API <span class="muted">（選填：用證書號碼自動抓資料和圖片）</span></h3>
+    <h3>PSA 官方 API <span class="muted">（選填：用 PSA 編號自動抓資料和圖片）</span></h3>
     <div class="form-grid">
       <label class="span3">PSA API Token<input name="psaToken" type="password" value="${esc(psaToken())}" placeholder="從 psacard.com/publicapi 取得" autocomplete="off"></label>
     </div>
@@ -1171,6 +1205,7 @@ function openSettings(firstRun) {
     if (!f) return;
     try {
       const d = normalize(JSON.parse(await f.text()));
+      delete d._migrated;
       if (!confirm(`匯入 ${d.cards.length} 張卡片、${d.submissions.length} 個批次，會取代目前的資料。確定？`)) return;
       state.data = d; markDirty(); closeDialog(); render();
       toast('已匯入，按「儲存」寫回');
@@ -1239,7 +1274,8 @@ const toCsv = rows => '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n
 // 匯出 / 匯入共用的欄位（第一個名稱是匯出時用的欄名，後面是匯入時也認得的別名）
 const CSV_CARD = [
   ['id', ['ID']],
-  ['title', ['卡片名稱', '名稱', '球員', 'Player', 'Name']],
+  ['player', ['球員', 'Player']],
+  ['title', ['卡片名稱', '名稱', 'Card Name', 'Name']],
   ['year', ['年份', 'Year']],
   ['set', ['系列', 'Set']],
   ['cardNo', ['卡號', 'Card No', 'Card #']],
@@ -1257,8 +1293,9 @@ const CSV_CARD2 = [
   ['gradingFee', ['送件費', 'Grading Fee']],
 ];
 const CSV_TAIL = [
-  ['grade', ['分數', 'Grade']],
-  ['certNo', ['證書號碼', 'Cert', 'Cert No']],
+  ['grade', ['卡片分數', '分數', 'Grade', 'Card Grade']],
+  ['autoGrade', ['簽名分數', 'Auto Grade', 'Autograph Grade']],
+  ['certNo', ['PSA 編號', 'PSA編號', 'PSA 編號', 'Cert', 'Cert No']],
   ['note', ['備註', 'Note']],
 ];
 const CSV_COMPUTED = ['目前階段', '總天數', '總成本'];
@@ -1271,16 +1308,16 @@ function exportCsv() {
   const head = [...csvHeader(), ...CSV_COMPUTED];
   const rows = filteredCards().map(c => {
     const s = subOf(c), p = cardProgress(c);
-    return [c.id, c.title, c.year, c.set, c.cardNo, c.limited, c.auto ? 'Y' : '',
+    return [c.id, c.player, c.title, c.year, c.set, c.cardNo, c.limited, c.auto ? 'Y' : '',
       s?.name, s?.agent, s?.service, s?.psaOrderNo, c.declaredValue, c.gradingFee,
-      ...stages().map(x => c.dates[x.id] || ''), c.grade, c.certNo, c.note,
+      ...stages().map(x => c.dates[x.id] || ''), c.grade, c.autoGrade, c.certNo, c.note,
       p.stageName, p.total ?? '', Math.round(cardCost(c) * 100) / 100 || ''];
   });
   download(`psa-cards-${todayStr()}.csv`, toCsv([head, ...rows]), 'text/csv;charset=utf-8');
 }
 function downloadTemplate() {
   const head = csvHeader();
-  const ex = head.map(h => ({ '卡片名稱': 'Shohei Ohtani', '年份': '2018', '系列': 'Topps Chrome', '卡號': '#150', '限量編號': '23/99', '簽名': 'Y',
+  const ex = head.map(h => ({ '球員': 'Shohei Ohtani', '卡片名稱': 'Rookie Auto', '年份': '2018', '系列': 'Topps Chrome', '卡號': '#150', '限量編號': '23/99', '簽名': 'Y',
     '批次': '2026-12 Value 第1批', '代送': '代送A', '服務等級': 'Value', '送件費': '800' }[h] ?? ''));
   const st = stages();
   if (st[0]) ex[head.indexOf(st[0].name)] = todayStr();
@@ -1334,12 +1371,12 @@ async function importCsvFile(file) {
   const cols = {};
   [...CSV_CARD, ...CSV_SUB, ...CSV_CARD2, ...CSV_TAIL].forEach(([k, names]) => { const i = findCol(names); if (i >= 0) cols[k] = i; });
   const stageCols = stages().map(s => [s.id, findCol([s.name])]).filter(x => x[1] >= 0);
-  if (cols.title == null && cols.id == null) { toast('找不到「卡片名稱」欄位。請先下載 CSV 範本看看格式。', 'err', 6000); return; }
+  if (cols.player == null && cols.title == null && cols.id == null) { toast('找不到「球員」或「卡片名稱」欄位。請先下載 CSV 範本看看格式。', 'err', 6000); return; }
   const known = new Set([...Object.values(cols), ...stageCols.map(x => x[1])]);
   const ignored = head.filter((h, i) => h && !known.has(i) && !CSV_COMPUTED.includes(h));
 
   const get = (r, k) => (cols[k] != null ? (r[cols[k]] ?? '').trim() : undefined);
-  const keyOf = c => [c.title, c.year, c.set, c.cardNo, c.limited].map(x => String(x || '').trim().toLowerCase()).join('|');
+  const keyOf = c => [c.player, c.title, c.year, c.set, c.cardNo, c.limited].map(x => String(x || '').trim().toLowerCase()).join('|');
   const existingKeys = new Set(state.data.cards.map(keyOf));
   const plan = [], errors = [];
   const newSubNames = new Set();
@@ -1349,10 +1386,9 @@ async function importCsvFile(file) {
     const line = i + 2;
     const id = get(r, 'id');
     const target = id ? findCard(id) : null;
-    const title = get(r, 'title');
-    if (!target && !title) { errors.push(`第 ${line} 列：沒有卡片名稱，略過`); return; }
+    if (!target && !get(r, 'player') && !get(r, 'title')) { errors.push(`第 ${line} 列：沒有球員也沒有卡片名稱，略過`); return; }
     const fields = {};
-    for (const k of ['title', 'year', 'set', 'cardNo', 'limited', 'declaredValue', 'gradingFee', 'grade', 'certNo', 'note']) {
+    for (const k of ['player', 'title', 'year', 'set', 'cardNo', 'limited', 'declaredValue', 'gradingFee', 'grade', 'autoGrade', 'certNo', 'note']) {
       const v = get(r, k); if (v !== undefined) fields[k] = v;
     }
     if (cols.auto != null) fields.auto = truthy(get(r, 'auto'));
@@ -1382,7 +1418,7 @@ async function importCsvFile(file) {
       <li>認得的階段欄：${stageCols.length ? stageCols.map(([sid]) => esc(stages().find(s => s.id === sid).name)).join('、') : '<span class="muted">（沒有）</span>'}</li>
       ${ignored.length ? `<li class="muted">看不懂、會忽略的欄位：${ignored.map(esc).join('、')}</li>` : ''}
     </ul>
-    ${nDup ? `<label class="check" style="padding-top:0"><input type="checkbox" name="skipDup" checked> 略過 ${nDup} 列看起來已經存在的卡片（名稱、年份、系列、卡號、限量都相同）</label>` : ''}
+    ${nDup ? `<label class="check" style="padding-top:0"><input type="checkbox" name="skipDup" checked> 略過 ${nDup} 列看起來已經存在的卡片（球員、卡片名稱、年份、系列、卡號、限量都相同）</label>` : ''}
     ${errors.length ? `<div class="note-box"><b>注意：</b><br>${errors.slice(0, 12).map(esc).join('<br>')}${errors.length > 12 ? `<br>…還有 ${errors.length - 12} 項` : ''}</div>` : ''}
     <footer class="dlg-foot"><span class="spacer"></span>
       <button type="button" data-k="cancel">取消</button>
@@ -1416,8 +1452,8 @@ async function importCsvFile(file) {
         for (const [sid, d] of Object.entries(p.dates)) { if (d) p.target.dates[sid] = d; else delete p.target.dates[sid]; }
         updated++;
       } else {
-        const c = { id: uid('c'), title: '', year: '', set: '', cardNo: '', limited: '', auto: false, submissionId: subId || '',
-          declaredValue: '', gradingFee: '', grade: '', certNo: '', note: '', dates: {}, photos: [], ...p.fields };
+        const c = { id: uid('c'), player: '', title: '', year: '', set: '', cardNo: '', limited: '', auto: false, submissionId: subId || '',
+          declaredValue: '', gradingFee: '', grade: '', autoGrade: '', certNo: '', note: '', dates: {}, photos: [], ...p.fields };
         for (const [sid, d] of Object.entries(p.dates)) if (d) c.dates[sid] = d;
         state.data.cards.push(c);
         added++;
@@ -1434,15 +1470,16 @@ function loadSample() {
   const s1 = { id: uid('s'), name: '2026-09 Value 第1批', agent: '代送A', service: 'Value', psaOrderNo: '24681357', shippingFee: '600', agentFee: '1500', otherFee: '', note: '' };
   const s2 = { id: uid('s'), name: '2026-11 Regular', agent: '代送B', service: 'Regular', psaOrderNo: '', shippingFee: '400', agentFee: '800', otherFee: '', note: '' };
   d.submissions.push(s1, s2);
-  const mk = (title, year, set, cardNo, limited, auto, sub, fee, dates, grade = '', certNo = '') =>
-    ({ id: uid('c'), title, year, set, cardNo, limited, auto, submissionId: sub, declaredValue: '', gradingFee: fee, grade, certNo, note: '', dates, photos: [] });
+  const mk = (player, year, set, cardNo, limited, auto, sub, fee, dates, grade = '', certNo = '', title = '', autoGrade = '') =>
+    ({ id: uid('c'), player, title, autoGrade, year, set, cardNo, limited, auto, submissionId: sub, declaredValue: '', gradingFee: fee, grade, certNo, note: '', dates, photos: [] });
   const s1done = { to_agent: '2026-09-02', agent_recv: '2026-09-05', agent_ship: '2026-09-12', arrived: '2026-09-20', grading: '2026-10-28', psa_shipped: '2026-11-10', agent_back: '2026-11-18', received: '2026-11-22' };
   d.cards.push(
     mk('Shohei Ohtani', '2018', 'Topps Chrome', '#150', '', false, s1.id, '800', { ...s1done }, '10', '87654321'),
     mk('Mike Trout', '2011', 'Topps Update', '#US175', '', false, s1.id, '800', { ...s1done }, '9'),
     mk('Ken Griffey Jr.', '1989', 'Upper Deck', '#1', '', false, s1.id, '800', { ...s1done }, '8'),
     mk('Ichiro', '2001', 'Bowman Chrome', '#338', '', false, s1.id, '800', { ...s1done }, '10'),
-    mk('Yoshinobu Yamamoto', '2024', 'Bowman Chrome', '#CPA-YY', '23/99', true, s2.id, '1500', { to_agent: '2026-11-03', agent_recv: '2026-11-06' }),
+    mk('Shohei Ohtani', '2018', 'Topps Chrome', '#RA-SO', '/99', true, s1.id, '1500', { ...s1done }, '9', '', 'Rookie Auto Refractor', '10'),
+    mk('Yoshinobu Yamamoto', '2024', 'Bowman Chrome', '#CPA-YY', '23/99', true, s2.id, '1500', { to_agent: '2026-11-03', agent_recv: '2026-11-06' }, '', '', 'Chrome Prospect Auto'),
     mk('Pikachu', '2023', 'Pokémon 151', '#173', '', false, s2.id, '800', { to_agent: '2026-11-03' }),
     mk('Elly De La Cruz', '2023', 'Topps Chrome', '#USC1', '/50', true, '', '', {}),
   );
@@ -1548,7 +1585,7 @@ main.addEventListener('drop', e => {
   const sg = stages()[idx];
   c.dates[sg.id] = todayStr();
   markDirty(); render();
-  toast(`「${c.title}」→ ${sg.name}：${todayStr()}（日期可點卡片修改）`);
+  toast(`「${cardName(c)}」→ ${sg.name}：${todayStr()}（日期可點卡片修改）`);
 });
 
 // 統計圖的滑鼠提示

@@ -105,6 +105,8 @@ main { padding: 0 16px 40px; padding-bottom: max(40px, env(safe-area-inset-botto
 }
 .badge.auto { background: var(--gold-soft); border-color: transparent; color: var(--gold); }
 .badge.grade { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
+.badge.grade-auto { background: var(--gold); border-color: transparent; color: var(--panel); font-weight: 600; }
+.chart-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
 .badge.done { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
 
 /* ---------- thumbnails ---------- */
