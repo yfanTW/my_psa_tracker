@@ -32,12 +32,15 @@ const DEFAULT_STAGES = [
   { id: 'to_agent', name: '寄給代送' },
   { id: 'agent_recv', name: '代送收件' },
   { id: 'agent_ship', name: '代送寄出 PSA' },
+  // PSA 網站上的進度（2026 新版）
   { id: 'arrived', name: 'PSA 收件' },
+  { id: 'verify', name: 'Order Verification' },
   { id: 'research', name: 'Research & ID' },
-  { id: 'grading', name: 'Grading' },
-  { id: 'assembly', name: 'Assembly' },
-  { id: 'qa', name: 'QA Checks' },
-  { id: 'psa_shipped', name: 'PSA 寄回' },
+  { id: 'grading', name: 'Auth & Grading' },
+  { id: 'assembly', name: 'Encapsulation' },
+  { id: 'qa', name: 'Holder & Label Review' },
+  { id: 'grades_ready', name: 'Grades Ready' },
+  { id: 'psa_shipped', name: 'Complete' },
   { id: 'agent_back', name: '代送收回' },
   { id: 'received', name: '收到' },
 ];
@@ -71,7 +74,7 @@ function readJSON(key) {
 }
 
 function emptyData() {
-  return { version: 2, currency: 'NT$', stages: DEFAULT_STAGES.map(s => ({ ...s })), submissions: [], cards: [] };
+  return { version: 3, currency: 'NT$', stages: DEFAULT_STAGES.map(s => ({ ...s })), submissions: [], cards: [] };
 }
 function normalize(d) {
   d = d && typeof d === 'object' ? d : emptyData();
@@ -88,7 +91,19 @@ function normalize(d) {
     c.player ??= '';
     c.autoGrade ??= '';
   });
-  if (migrateV2) { d.version = 2; d._migrated = true; }
+  const notes = [];
+  if (migrateV2) { d.version = 2; notes.push('原本的「卡片名稱」已移到「球員」欄'); }
+  if (d.version < 3) { // v3：PSA 中間階段改成網站新版的進度
+    const st = d.stages, at = id => st.findIndex(s => s.id === id);
+    const OLD = { grading: ['Grading', 'Auth & Grading'], assembly: ['Assembly', 'Encapsulation'], qa: ['QA Checks', 'Holder & Label Review'], psa_shipped: ['PSA 寄回', 'Complete'] };
+    let changed = false;
+    for (const [id, [from, to]] of Object.entries(OLD)) { const s = st[at(id)]; if (s && s.name === from) { s.name = to; changed = true; } } // 只改沒自訂過的名稱
+    if (at('arrived') >= 0 && at('verify') < 0) { st.splice(at('arrived') + 1, 0, { id: 'verify', name: 'Order Verification' }); changed = true; }
+    if (at('qa') >= 0 && at('grades_ready') < 0) { st.splice(at('qa') + 1, 0, { id: 'grades_ready', name: 'Grades Ready' }); changed = true; }
+    d.version = 3;
+    if (changed) notes.push('PSA 的階段已改成新版：Order Verification → Research & ID → Auth & Grading → Encapsulation → Holder & Label Review → Grades Ready → Complete，原本的日期都保留');
+  }
+  if (notes.length) d._migrated = notes.join('；');
   return d;
 }
 
@@ -428,10 +443,11 @@ async function load() {
     state.rev = state.savedRev = 0;
     setSync(settings.mode === 'local' ? '本機模式' : '已同步', 'ok');
     if (state.data._migrated) {
+      const msg = state.data._migrated;
       delete state.data._migrated;
       if (state.data.cards.length) {
         markDirty();
-        toast('資料格式已更新：原本的「卡片名稱」已移到「球員」欄。確認沒問題後按「儲存」。', '', 8000);
+        toast(`資料格式已更新：${msg}。確認沒問題後按「儲存」。`, '', 10000);
       }
     }
   } catch (e) {
