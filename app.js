@@ -651,11 +651,10 @@ function renderTable(cards) {
 }
 function tableRow(c) {
   const p = cardProgress(c), s = subOf(c);
-  const nPhotos = (c.photos || []).length;
   return `<tr class="st-${p.status}" data-id="${esc(c.id)}">
     <td class="sticky-col"><div class="cell-card">${thumb(c)}<div>
       <button class="link" data-act="edit" data-id="${esc(c.id)}">${esc(cardName(c))}</button>
-      <div class="sub">${esc(cardSub(c))}${nPhotos ? ` · 📷${nPhotos}` : ''}</div></div></div></td>
+      <div class="sub">${esc(cardSub(c))}</div></div></div></td>
     <td>${esc(c.limited)}</td>
     <td>${c.auto ? '<span class="badge auto">簽名</span>' : ''}</td>
     <td>${s ? `${esc(s.name)}<div class="sub">${esc(s.agent || '直送')}</div>` : '<span class="muted">—</span>'}</td>
