@@ -25,10 +25,10 @@ function b64decode(b64) {
 
 // ---------------------------------------------------------------- constants & state
 const LS = { settings: 'psa.settings', local: 'psa.localData', view: 'psa.view', filters: 'psa.filters', sort: 'psa.sort.v2', sort2: 'psa.sort2', psaToken: 'psa.psaApiToken' };
-const EMPTY_FILTERS = { q: '', status: '', sub: '', agent: '', plan: '', auto: '', grade: '', year: '', stage: '', photo: '' };
+const EMPTY_FILTERS = { q: '', status: '', sub: '', agent: '', plan: '', auto: '', grade: '', year: '', stage: '', photo: '', paid: '' };
 const DEFAULT_SORT = { key: 'recv', dir: 'asc' }; // 預設依收件日期（代送收件，沒有就用 PSA 收件）
 const DEFAULT_SORT2 = { key: 'cert', dir: 'asc' }; // 第二排序：第一排序一樣時，再依 PSA 編號小到大
-const MORE_FILTERS = ['plan', 'auto', 'grade', 'year', 'stage', 'photo']; // 收在「篩選 / 排序」選單裡的
+const MORE_FILTERS = ['plan', 'auto', 'grade', 'year', 'stage', 'photo', 'paid']; // 收在「篩選 / 排序」選單裡的
 
 const DEFAULT_STAGES = [
   { id: 'to_agent', name: '寄給代送' },
@@ -93,6 +93,7 @@ function normalize(d) {
     if (migrateV2 && c.player === undefined) { c.player = c.title || ''; c.title = ''; }
     c.player ??= '';
     c.autoGrade ??= '';
+    c.paid = !!c.paid;
   });
   const notes = [];
   if (migrateV2) { d.version = 2; notes.push('原本的「卡片名稱」已移到「球員」欄'); }
@@ -563,8 +564,9 @@ function filteredCards() {
     if (f.year && String(c.year || '').trim() !== f.year) return false;
     if (f.stage && (f.stage === '__none' ? p.lastIdx !== -1 : (p.lastIdx < 0 || stages()[p.lastIdx].id !== f.stage))) return false;
     if (f.photo && (f.photo === 'yes') !== !!viewSet(c)) return false;
+    if (f.paid && (f.paid === 'yes') !== !!c.paid) return false;
     if (q) {
-      const hay = [c.player, c.title, c.year, c.set, c.cardNo, c.limited, c.certNo, c.grade, c.autoGrade, c.note, c.auto ? '簽名 auto' : '', s?.name, s?.psaOrderNo, s?.agent, s?.service]
+      const hay = [c.player, c.title, c.year, c.set, c.cardNo, c.limited, c.certNo, c.grade, c.autoGrade, c.note, c.auto ? '簽名 auto' : '', c.paid ? '已付款' : '未付款', s?.name, s?.psaOrderNo, s?.agent, s?.service]
         .join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -588,6 +590,7 @@ const SORTS = {
   grade: ['卡片分數', c => gradeNum(c.grade)],
   autoGrade: ['簽名分數', c => gradeNum(c.autoGrade)],
   fee: ['鑑定費', c => num(c.gradingFee) || null],
+  paid: ['付款', c => (c.paid ? 1 : 0)],
   cert: ['PSA 編號', c => (certDigits(c.certNo) ? Number(certDigits(c.certNo)) : null)],
 };
 function sortGetter(key) {
@@ -721,6 +724,7 @@ function renderFilterMenu(shown) {
       <label>年份<select data-f="year"><option value="">全部</option>${opts('year', years)}</select></label>
       <label>目前階段<select data-f="stage"><option value="">全部</option><option value="__none"${sel('__none', f.stage)}>尚未開始</option>${opts('stage', stageOpts)}</select></label>
       <label>照片<select data-f="photo"><option value="">全部</option><option value="yes"${sel('yes', f.photo)}>有照片</option><option value="no"${sel('no', f.photo)}>沒有照片</option></select></label>
+      <label>付款<select data-f="paid"><option value="">全部</option><option value="no"${sel('no', f.paid)}>未付款</option><option value="yes"${sel('yes', f.paid)}>已付款</option></select></label>
     </div>
     ${[[1, '排序', state.sort, '新增順序'], [2, '第二排序', state.sort2, '不使用']].map(([lv, title, so, none]) => `<div class="fsort${lv === 2 ? ' second' : ''}">
       <label>${title}<select data-sortkey="${lv}"><option value=""${sel('', so.key)}>${none}</option>${sortKeys.map(k => `<option value="${esc(k)}"${sel(k, so.key)}>${esc(sortLabel(k))}${k.startsWith('d:') ? ' 的日期' : ''}</option>`).join('')}</select></label>
@@ -801,7 +805,7 @@ function renderTable(cards) {
   let h = `<div class="table-wrap"><table class="grid"><thead><tr>
     ${sortTh('player', '卡片', 'sticky-col')}<th>限量</th><th>簽名</th>${sortTh('batch', '批次 / 代送')}${sortTh('plan', '送鑑定方案')}
     ${st.map((s, i) => sortTh('d:' + s.id, esc(s.name), 'date-col' + dateColClass(i))).join('')}
-    ${sortTh('total', '天數')}${sortTh('grade', '卡片分數')}${sortTh('autoGrade', '簽名分數')}${sortTh('cert', 'PSA 編號')}${sortTh('fee', '鑑定費')}</tr></thead><tbody>`;
+    ${sortTh('total', '天數')}${sortTh('grade', '卡片分數')}${sortTh('autoGrade', '簽名分數')}${sortTh('cert', 'PSA 編號')}${sortTh('fee', '鑑定費')}${sortTh('paid', '付款')}</tr></thead><tbody>`;
   for (const c of cards) h += tableRow(c);
   return h + '</tbody></table></div>';
 }
@@ -824,8 +828,10 @@ function tableRow(c) {
     <td>${gradeTag(c.autoGrade, 'auto', true)}</td>
     <td class="nowrap">${certCell(c.certNo)}</td>
     <td class="num">${num(c.gradingFee) ? money(num(c.gradingFee)) : ''}</td>
+    <td>${payTag(c)}</td>
   </tr>`;
 }
+const payTag = c => `<button type="button" class="paytag ${c.paid ? 'paid' : 'unpaid'}" data-act="paid" data-id="${esc(c.id)}" title="點一下切換">${c.paid ? '已付款' : '未付款'}</button>`;
 function daysCell(p) {
   if (p.total == null) return '';
   return `${p.total} 天${p.done ? ' <span class="badge done">完成</span>' : ''}${p.sinceLast != null ? `<div class="sub">此階段 ${p.sinceLast} 天</div>` : ''}`;
@@ -854,6 +860,7 @@ function renderMobileList(cards) {
         <div class="sub">${esc(cardSub(c))}</div>
         <div class="badges">${badges(c)}</div>
         ${c.certNo ? `<div class="mcert">${certCell(c.certNo)}</div>` : ''}
+        <div class="mpay">${payTag(c)}</div>
         <div class="mstage"><b>${esc(p.stageName)}</b>${cur ? ` · ${esc(cur.slice(5).replace('-', '/'))}` : ''}${p.total != null ? ` · 共 ${p.total} 天` : ''}</div>
         <div class="dots" aria-hidden="true">${st.map((x, i) => `<i class="${c.dates[x.id] ? 'on' : ''}${i === p.lastIdx ? ' cur' : ''}"></i>`).join('')}</div>
         <div class="sub">${s ? esc(subLabel(s)) : '未分批'}</div>
@@ -938,6 +945,7 @@ function renderStatsView(cards) {
   const tens = nums.filter(n => n === 10).length;
   const costs = cards.map(cardCost);
   const totalCost = sum(costs);
+  const unpaid = cards.filter(c => !c.paid), unpaidCost = sum(unpaid.map(cardCost));
   const done = cards.map(cardProgress).filter(p => p.done);
   const avgDays = done.length ? Math.round(sum(done.map(p => p.total || 0)) / done.length) : null;
 
@@ -1033,6 +1041,7 @@ function renderStatsView(cards) {
       <div class="tile-stat"><span>卡片 PSA 10 比例</span><b>${nums.length ? Math.round(tens / nums.length * 100) + '%' : '—'}</b><small>${tens} 張 10 分</small></div>
       <div class="tile-stat"><span>卡片平均分數</span><b>${nums.length ? (sum(nums) / nums.length).toFixed(1) : '—'}</b><small>不含 AUTH 等非數字</small></div>
       <div class="tile-stat"><span>${showTotal ? '總花費' : '鑑定費合計'}</span><b>${money(totalCost)}</b><small>每張平均 ${money(cards.length ? totalCost / cards.length : 0)}</small></div>
+      <div class="tile-stat"><span>未付款</span><b>${money(unpaidCost)}</b><small>${unpaid.length} 張未付 · 已付 ${money(totalCost - unpaidCost)}</small></div>
       <div class="tile-stat"><span>完成平均</span><b>${avgDays ?? '—'}</b><small>天（${done.length} 張已完成）</small></div>
     </div>
     <div class="chart-row">
@@ -1077,7 +1086,7 @@ function openCard(id, template) {
   const c = id ? structuredClone(findCard(id)) : Object.assign({
     id: uid('c'), player: '', title: '', year: '', set: '', cardNo: '', limited: '', auto: false,
     submissionId: state.filters.sub && state.filters.sub !== '__none' ? state.filters.sub : '',
-    declaredValue: '', gradingFee: '', grade: '', autoGrade: '', certNo: '', note: '', dates: {}, photos: [],
+    declaredValue: '', gradingFee: '', paid: false, grade: '', autoGrade: '', certNo: '', note: '', dates: {}, photos: [],
   }, template || {});
   const st = stages();
   let photos = [...(c.photos || [])];
@@ -1098,6 +1107,7 @@ function openCard(id, template) {
       <label>申報價值<input name="declaredValue" value="${esc(c.declaredValue)}" inputmode="decimal" placeholder="USD"></label>
       <label class="span2">送件批次<select name="submissionId">${subOptions(c.submissionId)}</select></label>
       <label>鑑定費（這張）<input name="gradingFee" value="${esc(c.gradingFee)}" inputmode="decimal" placeholder="${esc(state.data.currency)}"></label>
+      <label class="check"><input type="checkbox" name="paid"${c.paid ? ' checked' : ''}> 已付款</label>
       <label>卡片分數<input name="grade" value="${esc(c.grade)}" placeholder="10 / 9 / AUTH…"></label>
       <label>簽名分數<input name="autoGrade" value="${esc(c.autoGrade)}" placeholder="簽名卡才需要，例：10"></label>
       <span class="hide-sm"></span>
@@ -1191,7 +1201,7 @@ function openCard(id, template) {
     const out = {
       ...c,
       player: v('player'), title: v('title'), year: v('year'), set: v('set'), cardNo: v('cardNo'), limited: v('limited'),
-      auto: $('[name=auto]', root).checked, submissionId: sel.value === '__new' ? '' : sel.value,
+      auto: $('[name=auto]', root).checked, paid: $('[name=paid]', root).checked, submissionId: sel.value === '__new' ? '' : sel.value,
       declaredValue: v('declaredValue'), gradingFee: v('gradingFee'), grade: v('grade'), autoGrade: v('autoGrade'), certNo: v('certNo'),
       note: $('[name=note]', root).value.trim(), dates: {}, photos: [...photos],
     };
@@ -1331,6 +1341,11 @@ function openSubEdit(id) {
     <div class="bulk">
       <label>每張鑑定費<input name="bFee" inputmode="decimal" placeholder="${cur}"></label>
       <button type="button" class="primary" data-k="bulkFee"${n ? '' : ' disabled'}>套用到這批 ${n} 張</button>
+    </div>
+    <h3>付款 <span class="muted">（已付款 ${state.data.cards.filter(c => c.submissionId === s.id && c.paid).length} / ${n} 張）</span></h3>
+    <div class="bulk">
+      <button type="button" data-k="bulkPaid" data-paid="1"${n ? '' : ' disabled'}>整批標成已付款</button>
+      <button type="button" data-k="bulkPaid" data-paid=""${n ? '' : ' disabled'}>整批標成未付款</button>
     </div>`}
     <footer class="dlg-foot">
       ${isNew ? '' : '<button type="button" class="danger" data-k="del">刪除批次</button>'}
@@ -1377,6 +1392,13 @@ function openSubEdit(id) {
         if (changed) markDirty();
         render();
         toast(`「${stageName}」已${date ? '填入 ' + date : '清除'}：${changed} 張卡片`);
+        break;
+      }
+      case 'bulkPaid': {
+        const paid = !!t.dataset.paid;
+        state.data.cards.forEach(c => { if (c.submissionId === s.id) c.paid = paid; });
+        markDirty(); render(); openSubEdit(s.id);
+        toast(`已把這批 ${n} 張標成${paid ? '已付款' : '未付款'}`);
         break;
       }
       case 'bulkFee': {
@@ -1592,6 +1614,7 @@ const CSV_SUB = [
 const CSV_CARD2 = [
   ['declaredValue', ['申報價值', 'Declared Value']],
   ['gradingFee', ['鑑定費', '送件費', 'Grading Fee']],
+  ['paid', ['已付款', '付款', 'Paid']],
 ];
 const CSV_TAIL = [
   ['grade', ['卡片分數', '分數', 'Grade', 'Card Grade']],
@@ -1610,7 +1633,7 @@ function exportCsv() {
   const rows = sortCards(filteredCards()).map(c => {
     const s = subOf(c), p = cardProgress(c);
     return [c.id, c.player, c.title, c.year, c.set, c.cardNo, c.limited, c.auto ? 'Y' : '',
-      s?.name, s?.agent, s?.service, s?.psaOrderNo, c.declaredValue, c.gradingFee,
+      s?.name, s?.agent, s?.service, s?.psaOrderNo, c.declaredValue, c.gradingFee, c.paid ? 'Y' : '',
       ...stages().map(x => c.dates[x.id] || ''), c.grade, c.autoGrade, c.certNo, c.note,
       p.stageName, p.total ?? '', Math.round(cardCost(c) * 100) / 100 || ''];
   });
@@ -1693,6 +1716,7 @@ async function importCsvFile(file) {
       const v = get(r, k); if (v !== undefined) fields[k] = v;
     }
     if (cols.auto != null) fields.auto = truthy(get(r, 'auto'));
+    if (cols.paid != null) fields.paid = truthy(get(r, 'paid'));
     const dates = {};
     for (const [sid, ci] of stageCols) {
       const raw = (r[ci] ?? '').trim();
@@ -1865,6 +1889,14 @@ main.addEventListener('click', e => {
     case 'viewPhotos': { const c = findCard(t.dataset.id); if (c) openViewer(c); break; }
     case 'clearFilters': state.filters = { ...EMPTY_FILTERS }; saveFilters(); render(); break;
     case 'sort': cycleSort(t.dataset.sort); break;
+    case 'paid': {
+      const c = findCard(t.dataset.id);
+      if (!c) break;
+      c.paid = !c.paid;
+      markDirty();
+      if (state.filters.paid) render(); else t.outerHTML = payTag(c);
+      break;
+    }
   }
 });
 // 表格內直接改日期

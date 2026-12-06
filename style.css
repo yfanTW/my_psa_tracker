@@ -417,3 +417,10 @@ img.zoomable { cursor: zoom-in; }
   .bars { height: 180px; gap: 4px; }
   .tile-stat b { font-size: 20px; }
 }
+
+/* 付款狀態：點一下切換 */
+.paytag { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid transparent; cursor: pointer; white-space: nowrap; line-height: 1.5; }
+.paytag.paid { background: var(--ok-soft); color: var(--ok); }
+.paytag.unpaid { background: transparent; border-color: var(--line, #ccc); color: var(--muted, #888); border-style: dashed; }
+.paytag:hover { filter: brightness(0.96); border-style: solid; }
+.mpay { margin-top: 4px; }
