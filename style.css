@@ -423,3 +423,6 @@ img.zoomable { cursor: zoom-in; }
 .paytag.unpaid { background: transparent; border-color: var(--line, #ccc); color: var(--muted, #888); border-style: dashed; }
 .paytag:hover { filter: brightness(0.96); border-style: solid; }
 .mpay { margin-top: 4px; }
+
+/* 表格的分數欄置中 */
+table.grid th.c-grade, table.grid td.c-grade { text-align: center; }

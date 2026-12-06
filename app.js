@@ -666,7 +666,7 @@ function renderTable(cards) {
   let h = `<div class="table-wrap"><table class="grid"><thead><tr>
     ${sortTh('player', '卡片', 'sticky-col')}<th>限量</th><th>簽名</th>${sortTh('batch', '批次 / 代送')}${sortTh('plan', '送鑑定方案')}
     ${st.map((s, i) => sortTh('d:' + s.id, esc(s.name), 'date-col' + dateColClass(i))).join('')}
-    ${sortTh('total', '天數')}${sortTh('grade', '卡片分數')}${sortTh('autoGrade', '簽名分數')}${sortTh('cert', 'PSA 編號')}${sortTh('fee', '鑑定費')}${sortTh('paid', '付款')}</tr></thead><tbody>`;
+    ${sortTh('total', '天數')}${sortTh('grade', '卡片分數', 'c-grade')}${sortTh('autoGrade', '簽名分數', 'c-grade')}${sortTh('cert', 'PSA 編號')}${sortTh('fee', '鑑定費')}${sortTh('paid', '付款')}</tr></thead><tbody>`;
   for (const c of cards) h += tableRow(c);
   return h + '</tbody></table></div>';
 }
@@ -685,8 +685,8 @@ function tableRow(c) {
       return `<td class="date-col${i === p.lastIdx ? ' current' : ''}${dateColClass(i)}"><input type="date" class="${v ? '' : 'empty'}" data-act="date" data-id="${esc(c.id)}" data-stage="${esc(sg.id)}" value="${esc(v)}" title="${esc(sg.name)}"></td>`;
     }).join('')}
     <td class="num c-days">${daysCell(p)}</td>
-    <td>${gradeTag(c.grade, 'card', true)}</td>
-    <td>${gradeTag(c.autoGrade, 'auto', true)}</td>
+    <td class="c-grade">${gradeTag(c.grade, 'card', true)}</td>
+    <td class="c-grade">${gradeTag(c.autoGrade, 'auto', true)}</td>
     <td class="nowrap">${certCell(c.certNo)}</td>
     <td class="num">${num(c.gradingFee) ? money(num(c.gradingFee)) : ''}</td>
     <td>${payTag(c)}</td>
