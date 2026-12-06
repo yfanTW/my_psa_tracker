@@ -508,6 +508,9 @@ const cardSub = c => [c.player ? c.title : '', c.year, c.set, c.cardNo].filter(B
 const money = n => `${state.data.currency || ''}${(Math.round(n * 100) / 100).toLocaleString('zh-TW', { maximumFractionDigits: 2 })}`;
 const normGrade = g => String(g ?? '').replace(/^psa\s*/i, '').trim().toUpperCase();
 
+// 這個批次到 PSA「Complete」就算完成（例如 eBay 直送，卡片不會寄回來）。沒設定過的批次，代送名稱有 eBay 就自動算
+const endsAtComplete = s => !!s && (s.endAtComplete ?? /e-?bay/i.test(s.agent || ''));
+const COMPLETE_ID = 'psa_shipped';
 function cardProgress(c) {
   const st = stages();
   let lastIdx = -1, first = null, last = null;
@@ -518,7 +521,7 @@ function cardProgress(c) {
     if (!first || v < first) first = v;
     if (!last || v > last) last = v;
   });
-  const done = st.length > 0 && !!c.dates[st[st.length - 1].id];
+  const done = st.length > 0 && (!!c.dates[st[st.length - 1].id] || (!!c.dates[COMPLETE_ID] && st.some(x => x.id === COMPLETE_ID) && endsAtComplete(subOf(c))));
   const today = todayStr();
   return {
     lastIdx, done, first, last,
@@ -1215,6 +1218,7 @@ function openSubEdit(id) {
       <label>運費（整批）<input name="shippingFee" value="${esc(s.shippingFee)}" inputmode="decimal" placeholder="${cur}"></label>
       <label>代送費（整批）<input name="agentFee" value="${esc(s.agentFee)}" inputmode="decimal" placeholder="${cur}"></label>
       <label>其他費用（整批）<input name="otherFee" value="${esc(s.otherFee)}" inputmode="decimal" placeholder="關稅、保險…"></label>
+      <label class="check span2"><input type="checkbox" name="endAtComplete"${endsAtComplete(s) ? ' checked' : ''}> PSA「Complete」就算完成（eBay 直送等卡片不會寄回來的批次）</label>
     </div>
     <p class="muted small">整批的費用會按張數平均分攤到每張卡。如果代送是按張收費，可以直接把總額填在「代送費」。</p>
     ${isNew ? '' : `
@@ -1238,6 +1242,10 @@ function openSubEdit(id) {
       <button type="button" class="primary" data-k="ok">${isNew ? '新增' : '儲存批次資料'}</button>
     </footer>`);
   const v = name => $(`[name=${name}]`, root).value.trim();
+  const endBox = $('[name=endAtComplete]', root);
+  let endTouched = s.endAtComplete !== undefined;
+  endBox.onchange = () => { endTouched = true; };
+  $('[name=agent]', root).oninput = e => { if (!endTouched) endBox.checked = /e-?bay/i.test(e.target.value); }; // 打 eBay 自動勾
   root.onclick = e => {
     const t = e.target.closest('button');
     if (!t) return;
@@ -1245,7 +1253,7 @@ function openSubEdit(id) {
       case 'back': openSubs(); break;
       case 'ok': {
         const out = { ...s, name: v('name'), agent: v('agent'), service: v('service'), psaOrderNo: v('psaOrderNo'), note: v('note'),
-          shippingFee: v('shippingFee'), agentFee: v('agentFee'), otherFee: v('otherFee') };
+          shippingFee: v('shippingFee'), agentFee: v('agentFee'), otherFee: v('otherFee'), endAtComplete: endBox.checked };
         if (!out.name) { toast('請填批次名稱', 'err'); return; }
         if (isNew) state.data.submissions.push(out);
         else state.data.submissions[state.data.submissions.findIndex(x => x.id === s.id)] = out;
