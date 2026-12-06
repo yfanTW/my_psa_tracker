@@ -221,7 +221,41 @@ function openLightbox(p, caption) {
 }
 
 // ---------------------------------------------------------------- PSA 官方 API（抓卡片資料與圖片）
-const psaToken = () => localStorage.getItem(LS.psaToken) || '';
+// GitHub 模式：PSA token 存在私有資料 repo 的 settings.json（跟 cards.json 分開，匯出備份時不會帶出去），
+// 換裝置只要連上 GitHub 就有；本機模式才存在瀏覽器。
+const CFG_PATH = 'settings.json';
+const repoCfg = { data: {}, sha: null, loaded: false };
+const psaToken = () => (isGithub() ? repoCfg.data.psaToken || '' : localStorage.getItem(LS.psaToken) || '');
+async function loadRepoConfig() {
+  repoCfg.data = {}; repoCfg.sha = null; repoCfg.loaded = false;
+  try {
+    const r = await fetch(`${repoBase()}/contents/${encPath(CFG_PATH)}?ref=${encodeURIComponent(settings.branch)}`, { headers: ghHeaders(), cache: 'no-store' });
+    if (r.ok) {
+      const j = await r.json();
+      repoCfg.data = JSON.parse(b64decode(j.content || '')) || {};
+      repoCfg.sha = j.sha;
+    } else if (r.status !== 404 && r.status !== 409) throw await ghError(r);
+    repoCfg.loaded = true;
+  } catch (e) { console.warn('讀取 settings.json 失敗', e); return; }
+  // 舊版存在瀏覽器裡的 PSA token：搬進 repo
+  const old = localStorage.getItem(LS.psaToken);
+  if (old && !repoCfg.data.psaToken) {
+    try { await setPsaToken(old); localStorage.removeItem(LS.psaToken); toast('PSA token 已搬到私有 repo，其他裝置也能用'); }
+    catch (e) { console.warn(e); }
+  } else if (old) localStorage.removeItem(LS.psaToken);
+}
+async function setPsaToken(token) {
+  if (!isGithub()) {
+    if (token) localStorage.setItem(LS.psaToken, token); else localStorage.removeItem(LS.psaToken);
+    return;
+  }
+  if (!repoCfg.loaded) throw new Error('還沒讀到私有 repo 的設定，請先重新載入');
+  if ((repoCfg.data.psaToken || '') === token) return;
+  const next = { ...repoCfg.data };
+  if (token) next.psaToken = token; else delete next.psaToken;
+  repoCfg.sha = await ghPutFile(CFG_PATH, b64encode(JSON.stringify(next, null, 2) + '\n'), repoCfg.sha, '更新設定（PSA token）');
+  repoCfg.data = next;
+}
 async function psaApi(path) {
   const t = psaToken();
   if (!t) throw new Error('請先到「更多 → 設定」填入 PSA API Token');
@@ -333,6 +367,7 @@ async function load() {
       state.data = normalize(r.data);
       state.sha = r.sha;
       if (!r.data) toast('私有 repo 裡還沒有資料檔，第一次儲存時會自動建立');
+      await loadRepoConfig();
     }
     state.rev = state.savedRev = 0;
     setSync(settings.mode === 'local' ? '本機模式' : '已同步', 'ok');
@@ -1104,7 +1139,8 @@ function openSettings(firstRun) {
     <div class="form-grid">
       <label class="span3">PSA API Token<input name="psaToken" type="password" value="${esc(psaToken())}" placeholder="從 psacard.com/publicapi 取得" autocomplete="off"></label>
     </div>
-    <p class="muted small">先登入 PSA 網站，到 <a href="https://www.psacard.com/publicapi" target="_blank" rel="noopener">psacard.com/publicapi</a> 產生 access token 再貼到這裡。免費版每天 100 次，抓一張卡用 2 次。Token 只存在這個瀏覽器。</p>
+    <p class="muted small">先登入 PSA 網站，到 <a href="https://www.psacard.com/publicapi" target="_blank" rel="noopener">psacard.com/publicapi</a> 產生 access token 再貼到這裡。免費版每天 100 次，抓一張卡用 2 次。<br>
+      GitHub 模式下，這個 token 會存在私有資料 repo 的 <code>settings.json</code>，換裝置不用重新輸入（匯出備份時不會包含它）。</p>
     ${state.data ? `<h3>其他</h3>
     <div class="form-grid"><label>金額幣別符號<input name="currency" value="${esc(state.data.currency)}" placeholder="NT$"></label></div>` : ''}
     <h3>備份</h3>
@@ -1123,6 +1159,12 @@ function openSettings(firstRun) {
   const syncMode = () => { $('#ghFields', root).hidden = modeSel.value === 'local'; };
   modeSel.onchange = syncMode; syncMode();
   const v = n => $(`[name=${n}]`, root).value.trim();
+  const ptInitial = psaToken();
+  const applyPsa = async pt => {
+    if (pt === ptInitial) return;
+    try { await setPsaToken(pt); toast(pt ? (isGithub() ? 'PSA token 已存到私有 repo' : 'PSA token 已儲存') : 'PSA token 已清除'); }
+    catch (err) { toast('PSA token 儲存失敗：' + err.message, 'err', 6000); }
+  };
 
   $('[name=file]', root).onchange = async e => {
     const f = e.target.files[0];
@@ -1146,6 +1188,7 @@ function openSettings(firstRun) {
         if (isDirty() && !confirm('還有未儲存的修改，確定要登出？')) return;
         if (settings) { settings = { ...settings, token: '' }; localStorage.setItem(LS.settings, JSON.stringify(settings)); }
         state.data = null; state.rev = state.savedRev = 0;
+        repoCfg.data = {}; repoCfg.sha = null; repoCfg.loaded = false;
         setSync(''); render(); openSettings(true);
         break;
       case 'ok': {
@@ -1153,13 +1196,12 @@ function openSettings(firstRun) {
           ? { ...(settings || {}), mode: 'local' }
           : { mode: 'github', owner: v('owner'), repo: v('repo'), branch: v('branch') || 'main', path: v('path') || 'cards.json', token: v('token') };
         const pt = v('psaToken');
-        if (pt) localStorage.setItem(LS.psaToken, pt); else localStorage.removeItem(LS.psaToken);
         const sameConn = settings && JSON.stringify(next) === JSON.stringify(settings);
         if (state.data && $('[name=currency]', root)) {
           const cur = $('[name=currency]', root).value.trim();
           if (cur !== state.data.currency) { state.data.currency = cur; markDirty(); }
         }
-        if (sameConn) { closeDialog(); render(); return; }
+        if (sameConn) { closeDialog(); render(); await applyPsa(pt); return; }
         if (next.mode === 'github') {
           if (!next.owner || !next.repo || !next.token) { toast('請填帳號、repo 和 token', 'err'); return; }
           t.disabled = true; t.textContent = '檢查中…';
@@ -1176,6 +1218,7 @@ function openSettings(firstRun) {
         photoCache.clear();
         closeDialog();
         await load();
+        if (state.data) await applyPsa(pt);
         break;
       }
     }
