@@ -1,0 +1,74 @@
+# PSA 送鑑追蹤
+
+這是一個純前端網頁，放在 GitHub Pages 上，用來記錄每張卡片送 PSA 鑑定時各階段的日期。
+
+- **程式碼**放在公開 repo `my_psa_tracker`，用 GitHub Pages 發布。這個 repo 裡沒有任何卡片資料。
+- **卡片資料**放在私有 repo `mine_psa_tracker_data` 的 `cards.json`。網頁用你的 token 透過 GitHub API 讀寫，每次儲存都是一個 commit，所以有完整的修改歷史。
+- 沒有你的 token，打開網頁只會看到設定畫面，看不到任何資料。
+
+## 一次性設定（約 10 分鐘）
+
+### 1. 建立私有資料 repo
+1. 打開 GitHub，按 **New repository**。
+2. 名稱填 `mine_psa_tracker_data`，選 **Private**。
+3. 勾選 **Add a README file**（repo 不能是空的），然後建立。
+
+### 2. 建立 Fine-grained token
+1. 到 GitHub → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**。
+2. Expiration：自己選，例如 1 年。到期後重新產生一個，再貼回網頁的設定裡就好。
+3. Repository access：選 **Only select repositories**，只勾 `mine_psa_tracker_data`。
+4. Permissions → Repository permissions → **Contents：Read and write**，其他權限都不要開。
+5. 按 Generate，複製 `github_pat_…` 開頭的 token。這組 token 不要貼給任何人。
+
+### 3. 發布網頁
+1. 建立**公開** repo `my_psa_tracker`。
+2. 把 `index.html`、`app.js`、`style.css` 放上去。可以直接在 GitHub 網頁上按 **Add file → Upload files**，也可以用 git：
+   ```powershell
+   git init
+   git add index.html app.js style.css README.md
+   git commit -m "PSA tracker"
+   git branch -M main
+   git remote add origin https://github.com/<你的帳號>/my_psa_tracker.git
+   git push -u origin main
+   ```
+3. 到 repo 的 **Settings → Pages**，Source 選 **Deploy from a branch**，分支選 `main`、資料夾選 `/ (root)`，按 Save。
+4. 等大約 1 分鐘，網址會是 `https://<你的帳號>.github.io/my_psa_tracker/`。
+
+### 4. 第一次打開網頁
+在設定畫面填入以下資料，然後按「連接並載入」：
+- GitHub 帳號
+- repo：`mine_psa_tracker_data`
+- 分支：`main`
+- 路徑：`cards.json`
+- token
+
+網頁會自動檢查 repo 是不是私有的。`cards.json` 不用自己建，第一次儲存時會自動建立。
+
+每台裝置（電腦、手機）第一次使用時都要各輸入一次 token，之後就會記住。
+
+## 使用方式
+
+- **表格 / 看板**：左上角可以切換，網頁會記住你上次用哪一種。
+- **表格**：直接點日期格子就能填，留空就是沒記錄。紅色底線標示的是目前階段。
+- **看板**：把卡片往右拖到某個階段，會把那個階段的日期設成今天。日期要改的話，點開卡片編輯。
+- **送件批次**：同一次寄給同一家代送的卡片放成一個批次，就能一次幫整批填某個階段的日期。
+- **階段設定**：可以改名、新增、刪除、調整順序。直送 PSA 的卡片，代送相關的階段留空就好。
+- **目前階段**是最後一個有填日期的階段；**最後一個階段**（預設是「收到」）有填日期就算完成。
+- 修改完要按「**儲存**」，或按 Ctrl+S，才會寫回 GitHub。有未儲存的修改時關閉網頁會提醒你。
+- **匯出 CSV**：可以用 Excel 打開，會匯出目前篩選條件下的卡片。
+- **設定 → 匯出 JSON**：手動備份。不過 GitHub 本身就有每次儲存的歷史紀錄。
+
+## 資料格式（cards.json）
+
+```json
+{
+  "version": 1,
+  "stages": [{ "id": "to_agent", "name": "寄給代送" }, "..."],
+  "submissions": [{ "id": "s_…", "name": "2026-12 Value", "agent": "代送A", "service": "Value", "psaOrderNo": "", "note": "" }],
+  "cards": [{
+    "id": "c_…", "title": "Shohei Ohtani", "year": "2018", "set": "Topps Chrome", "cardNo": "#150",
+    "limited": "23/99", "auto": true, "submissionId": "s_…", "declaredValue": "", "grade": "10", "certNo": "",
+    "note": "", "dates": { "to_agent": "2026-09-02", "arrived": "2026-09-20" }
+  }]
+}
+```
