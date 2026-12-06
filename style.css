@@ -243,6 +243,9 @@ label.check > input, label > input[type=file] { width: auto; }
 label.check { flex-direction: row; align-items: center; gap: 6px; font-size: 14px; color: var(--text); padding-top: 18px; }
 label.block { margin-top: 12px; }
 label.btn { display: inline-block; }
+.psa-fetch { display: flex; align-items: flex-end; }
+.psa-fetch button { width: 100%; }
+.note-box a, p.small a { color: inherit; }
 .stage-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; }
 .sd-row { display: grid; grid-template-columns: 1fr 140px auto auto; align-items: center; gap: 4px; }
 .sd-row span { font-size: 13px; }
