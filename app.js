@@ -577,7 +577,7 @@ const SORTS = {
   player: ['球員', c => cardName(c).toLowerCase()],
   year: ['年份', c => num(c.year) || null],
   set: ['系列', c => (c.set || '').toLowerCase() || null],
-  batch: ['批次', c => subOf(c)?.name || null],
+  batch: ['批次', c => { const i = state.data.submissions.indexOf(subOf(c)); return i < 0 ? null : i; }], // 照送件批次的順序
   plan: ['送鑑定方案', c => subOf(c)?.service || null],
   stage: ['目前階段', c => cardProgress(c).lastIdx],
   last: ['最近一次更新日期', c => cardProgress(c).last],
@@ -1216,9 +1216,10 @@ function openSubs() {
   const count = id => state.data.cards.filter(c => c.submissionId === id).length;
   const root = openDialog(`
     <h2>送件批次</h2>
-    <p class="muted">同一次送出去的卡片放在同一個批次，就能一次幫整批填日期和費用。</p>
-    ${subs.length ? `<div class="scroll-x"><table class="list"><thead><tr><th>批次</th><th>代送</th><th>送鑑定方案</th><th>張數</th><th>批次費用</th><th></th></tr></thead><tbody>
-      ${subs.map(s => `<tr><td><b>${esc(s.name)}</b>${s.psaOrderNo ? `<div class="sub">PSA #${esc(s.psaOrderNo)}</div>` : ''}</td><td>${esc(s.agent || '直送')}</td><td>${esc(s.service)}</td><td>${count(s.id)}</td>
+    <p class="muted">同一次送出去的卡片放在同一個批次，就能一次幫整批填日期和費用。用 ↑ ↓ 調整順序，篩選選單和表格依批次排序都會照這個順序。</p>
+    ${subs.length ? `<div class="scroll-x"><table class="list"><thead><tr><th class="order-col">順序</th><th>批次</th><th>代送</th><th>送鑑定方案</th><th>張數</th><th>批次費用</th><th></th></tr></thead><tbody>
+      ${subs.map((s, i) => `<tr><td class="order-col nowrap"><button type="button" class="small" data-up="${i}"${i === 0 ? ' disabled' : ''} aria-label="往上移">↑</button>
+          <button type="button" class="small" data-down="${i}"${i === subs.length - 1 ? ' disabled' : ''} aria-label="往下移">↓</button></td><td><b>${esc(s.name)}</b>${s.psaOrderNo ? `<div class="sub">PSA #${esc(s.psaOrderNo)}</div>` : ''}</td><td>${esc(s.agent || '直送')}</td><td>${esc(s.service)}</td><td>${count(s.id)}</td>
         <td>${subFees(s) ? money(subFees(s)) : ''}</td>
         <td><button type="button" class="small" data-edit="${esc(s.id)}">編輯</button></td></tr>`).join('')}
     </tbody></table></div>` : '<div class="empty"><p>還沒有批次。</p></div>'}
@@ -1227,6 +1228,13 @@ function openSubs() {
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.edit) openSubEdit(t.dataset.edit);
+    else if (t.dataset.up || t.dataset.down) {
+      const i = +(t.dataset.up ?? t.dataset.down), j = t.dataset.up ? i - 1 : i + 1;
+      if (j < 0 || j >= subs.length) return;
+      [subs[i], subs[j]] = [subs[j], subs[i]];
+      markDirty(); render(); openSubs();
+      $(`#dlgBody [data-${t.dataset.up ? 'up' : 'down'}="${j}"]`)?.focus(); // 連續按也方便
+    }
     else if (t.dataset.k === 'new') openSubEdit(null);
     else if (t.dataset.k === 'close') closeDialog();
   };
