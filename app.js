@@ -602,12 +602,17 @@ function thumb(c, cls = 'thumb') {
 }
 
 // --- table (desktop)
+// PSA 內部的階段（PSA 收件 ~ PSA 寄回）欄位比較窄
+function isCompact(i) {
+  const st = stages(), a = st.findIndex(s => s.id === 'arrived'), b = st.findIndex(s => s.id === 'psa_shipped');
+  return a >= 0 && b >= a && i >= a && i <= b;
+}
 function renderTable(cards) {
   if (!cards.length) return noMatch();
   const st = stages();
   let h = `<div class="table-wrap"><table class="grid"><thead><tr>
     <th class="sticky-col">卡片</th><th>限量</th><th>簽名</th><th>批次 / 代送</th><th>送鑑定方案</th>
-    ${st.map(s => `<th class="date-col">${esc(s.name)}</th>`).join('')}
+    ${st.map((s, i) => `<th class="date-col${isCompact(i) ? ' compact' : ''}">${esc(s.name)}</th>`).join('')}
     <th>天數</th><th>卡片分數</th><th>簽名分數</th><th>PSA 編號</th><th>鑑定費</th></tr></thead><tbody>`;
   for (const c of cards) h += tableRow(c);
   return h + '</tbody></table></div>';
@@ -625,7 +630,7 @@ function tableRow(c) {
     <td>${s?.service ? `<span class="badge plan">${esc(s.service)}</span>` : ''}</td>
     ${stages().map((sg, i) => {
       const v = c.dates[sg.id] || '';
-      return `<td class="date-col${i === p.lastIdx ? ' current' : ''}"><input type="date" class="${v ? '' : 'empty'}" data-act="date" data-id="${esc(c.id)}" data-stage="${esc(sg.id)}" value="${esc(v)}" title="${esc(sg.name)}"></td>`;
+      return `<td class="date-col${i === p.lastIdx ? ' current' : ''}${isCompact(i) ? ' compact' : ''}"><input type="date" class="${v ? '' : 'empty'}" data-act="date" data-id="${esc(c.id)}" data-stage="${esc(sg.id)}" value="${esc(v)}" title="${esc(sg.name)}"></td>`;
     }).join('')}
     <td class="num c-days">${daysCell(p)}</td>
     <td>${c.grade ? `<span class="badge grade">${esc(c.grade)}</span>` : ''}</td>
@@ -1578,7 +1583,11 @@ document.addEventListener('click', e => { if (menu.open && !menu.contains(e.targ
 const main = $('#main');
 main.addEventListener('click', e => {
   const t = e.target.closest('[data-act]');
-  if (!t || t.dataset.act === 'date') return;
+  if (!t) return;
+  if (t.dataset.act === 'date') { // 窄欄位沒有日曆圖示，點格子就打開日曆
+    if (t.closest('td.compact')) { try { t.showPicker(); } catch { /* 舊瀏覽器 */ } }
+    return;
+  }
   switch (t.dataset.act) {
     case 'edit': openCard(t.dataset.id); break;
     case 'add': openCard(null); break;

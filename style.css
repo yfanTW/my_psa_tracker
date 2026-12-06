@@ -133,7 +133,13 @@ table.grid thead th {
   position: sticky; top: 0; z-index: 2; font-size: 12px; color: var(--muted); font-weight: 600;
   white-space: nowrap; background: var(--panel);
 }
-table.grid .sticky-col { position: sticky; left: 0; z-index: 1; min-width: 210px; max-width: 280px; border-right: 1px solid var(--line); }
+table.grid .sticky-col { position: sticky; left: 0; z-index: 1; min-width: 300px; max-width: 420px; border-right: 1px solid var(--line); }
+table.grid .sticky-col .link { font-size: 15px; }
+/* PSA 收件 ~ PSA 寄回：窄欄位 */
+table.grid th.compact { white-space: normal; max-width: 84px; line-height: 1.2; font-size: 11px; }
+table.grid td.compact { padding: 3px 2px; }
+table.grid td.compact input[type=date] { width: 84px; font-size: 12px; padding: 3px 2px; cursor: pointer; }
+table.grid td.compact input[type=date]::-webkit-calendar-picker-indicator { display: none; }
 table.grid thead .sticky-col { z-index: 3; }
 table.grid tr.st-done td { background: color-mix(in srgb, var(--ok-soft) 45%, var(--panel)); }
 table.grid tr:hover td { background: color-mix(in srgb, var(--bg) 70%, var(--panel)); }
