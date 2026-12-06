@@ -2,8 +2,10 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#c8102e">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>PSA 送鑑追蹤</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -21,27 +23,41 @@
   <div class="seg" id="viewToggle">
     <button type="button" data-view="table">表格</button>
     <button type="button" data-view="board">看板</button>
+    <button type="button" data-view="stats">統計</button>
   </div>
   <input id="fSearch" type="search" placeholder="搜尋卡片、批次、證書號碼…">
-  <select id="fStatus">
-    <option value="">全部狀態</option>
-    <option value="notstarted">尚未開始</option>
-    <option value="active">進行中</option>
-    <option value="done">已完成</option>
-  </select>
-  <select id="fSub"></select>
-  <select id="fAgent"></select>
+  <div class="filters">
+    <select id="fStatus">
+      <option value="">全部狀態</option>
+      <option value="notstarted">尚未開始</option>
+      <option value="active">進行中</option>
+      <option value="done">已完成</option>
+    </select>
+    <select id="fSub"></select>
+    <select id="fAgent"></select>
+  </div>
   <span class="spacer"></span>
   <button id="btnAddCard" type="button" class="primary">＋ 新增卡片</button>
   <button id="btnSubs" type="button">送件批次</button>
-  <button id="btnStages" type="button">階段設定</button>
-  <button id="btnExport" type="button">匯出 CSV</button>
-  <button id="btnSettings" type="button">設定</button>
+  <details class="menu" id="moreMenu">
+    <summary>更多 ▾</summary>
+    <div class="menu-pop">
+      <button type="button" data-menu="stages">階段設定</button>
+      <button type="button" data-menu="importCsv">匯入 CSV…</button>
+      <button type="button" data-menu="exportCsv">匯出 CSV</button>
+      <button type="button" data-menu="template">下載 CSV 範本</button>
+      <hr>
+      <button type="button" data-menu="settings">設定</button>
+    </div>
+  </details>
+  <input type="file" id="csvFile" accept=".csv,text/csv" hidden>
 </div>
 
 <main id="main"></main>
 
 <dialog id="dlg"><div id="dlgBody"></div></dialog>
+<dialog id="lightbox"><img id="lbImg" alt=""><div id="lbCap"></div></dialog>
+<div id="tip" class="tip" hidden></div>
 <div id="toast" role="status"></div>
 
 <script src="app.js"></script>

@@ -9,9 +9,11 @@ const uid = p => p + '_' + Date.now().toString(36) + Math.random().toString(36).
 const pad = n => String(n).padStart(2, '0');
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const dayDiff = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+const num = v => { const n = parseFloat(String(v ?? '').replace(/[^\d.\-]/g, '')); return isNaN(n) ? 0 : n; };
+const sum = arr => arr.reduce((a, b) => a + b, 0);
 
-function b64encode(str) {
-  const bytes = new TextEncoder().encode(str);
+function b64encode(str) { return bytesToB64(new TextEncoder().encode(str)); }
+function bytesToB64(bytes) {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(bin);
@@ -37,6 +39,7 @@ const DEFAULT_STAGES = [
   { id: 'agent_back', name: '代送收回' },
   { id: 'received', name: '收到' },
 ];
+const PHOTO_KINDS = { card: '卡片', slab: '評級卡' };
 
 let settings = readJSON(LS.settings);
 const state = {
@@ -49,37 +52,35 @@ const state = {
   filters: Object.assign({ q: '', status: '', sub: '', agent: '' }, readJSON(LS.filters) || {}),
 };
 const isDirty = () => state.rev !== state.savedRev;
+const mobileMQ = matchMedia('(max-width: 720px)');
+const isGithub = () => settings && settings.mode !== 'local';
 
 function readJSON(key) {
   try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; }
 }
 
 function emptyData() {
-  return { version: 1, stages: DEFAULT_STAGES.map(s => ({ ...s })), submissions: [], cards: [] };
+  return { version: 1, currency: 'NT$', stages: DEFAULT_STAGES.map(s => ({ ...s })), submissions: [], cards: [] };
 }
 function normalize(d) {
   d = d && typeof d === 'object' ? d : emptyData();
   d.version ??= 1;
+  d.currency ??= 'NT$';
   if (!Array.isArray(d.stages) || !d.stages.length) d.stages = DEFAULT_STAGES.map(s => ({ ...s }));
   if (!Array.isArray(d.submissions)) d.submissions = [];
   if (!Array.isArray(d.cards)) d.cards = [];
-  d.cards.forEach(c => { if (!c.dates || typeof c.dates !== 'object') c.dates = {}; });
+  d.cards.forEach(c => {
+    if (!c.dates || typeof c.dates !== 'object') c.dates = {};
+    if (!Array.isArray(c.photos)) c.photos = [];
+  });
   return d;
 }
 
-// ---------------------------------------------------------------- GitHub storage
-function ghHeaders() {
-  return {
-    Authorization: `Bearer ${settings.token}`,
-    Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-  };
-}
-function contentsUrl(withRef) {
-  const s = settings;
-  const path = s.path.split('/').map(encodeURIComponent).join('/');
-  const base = `https://api.github.com/repos/${encodeURIComponent(s.owner)}/${encodeURIComponent(s.repo)}/contents/${path}`;
-  return withRef ? `${base}?ref=${encodeURIComponent(s.branch)}` : base;
+// ---------------------------------------------------------------- GitHub API
+const encPath = p => p.split('/').map(encodeURIComponent).join('/');
+const repoBase = (s = settings) => `https://api.github.com/repos/${encodeURIComponent(s.owner)}/${encodeURIComponent(s.repo)}`;
+function ghHeaders(token = settings.token, accept = 'application/vnd.github+json') {
+  return { Authorization: `Bearer ${token}`, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28' };
 }
 async function ghError(r) {
   let msg = '';
@@ -87,15 +88,37 @@ async function ghError(r) {
   const hint = {
     401: 'Token 無效或已過期',
     403: 'Token 權限不足（需要該 repo 的 Contents 讀寫權限）',
-    404: '找不到 repo，請檢查帳號 / repo 名稱，以及 token 是否有授權這個 repo',
+    404: '找不到 repo 或檔案，請檢查帳號 / repo 名稱，以及 token 是否有授權這個 repo',
   }[r.status] || '';
-  return new Error(`GitHub ${r.status}${hint ? '：' + hint : ''}${msg ? `（${msg}）` : ''}`);
+  const e = new Error(`GitHub ${r.status}${hint ? '：' + hint : ''}${msg ? `（${msg}）` : ''}`);
+  e.status = r.status;
+  return e;
 }
-async function ghGet() {
-  const r = await fetch(contentsUrl(true), { headers: ghHeaders(), cache: 'no-store' });
+// 所有寫入排隊執行，避免同時 commit 造成衝突
+let ghQueue = Promise.resolve();
+function enqueue(fn) { const p = ghQueue.then(fn, fn); ghQueue = p.catch(() => {}); return p; }
+
+async function ghPutFile(path, b64, sha, message) {
+  return enqueue(async () => {
+    const body = { message, content: b64, branch: settings.branch };
+    if (sha) body.sha = sha;
+    const r = await fetch(`${repoBase()}/contents/${encPath(path)}`, { method: 'PUT', headers: ghHeaders(), body: JSON.stringify(body) });
+    if (!r.ok) throw await ghError(r);
+    return (await r.json()).content.sha;
+  });
+}
+async function ghDeleteFile(path, sha, message) {
+  return enqueue(async () => {
+    const r = await fetch(`${repoBase()}/contents/${encPath(path)}`, {
+      method: 'DELETE', headers: ghHeaders(), body: JSON.stringify({ message, sha, branch: settings.branch }),
+    });
+    if (!r.ok && r.status !== 404) throw await ghError(r);
+  });
+}
+async function ghGetData() {
+  const r = await fetch(`${repoBase()}/contents/${encPath(settings.path)}?ref=${encodeURIComponent(settings.branch)}`, { headers: ghHeaders(), cache: 'no-store' });
   if (r.status === 404) {
-    // 檔案不存在？還是 repo 不存在？確認一下
-    const rr = await fetch(`https://api.github.com/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}`, { headers: ghHeaders(), cache: 'no-store' });
+    const rr = await fetch(repoBase(), { headers: ghHeaders(), cache: 'no-store' }); // 確認 repo 本身存在
     if (!rr.ok) throw await ghError(rr);
     return { data: null, sha: null };
   }
@@ -104,41 +127,91 @@ async function ghGet() {
   const j = await r.json();
   let content = j.content;
   if (!content && j.sha) { // 超過 1MB 時 contents API 不回內容，改用 blob API
-    const br = await fetch(`https://api.github.com/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/git/blobs/${j.sha}`, { headers: ghHeaders(), cache: 'no-store' });
+    const br = await fetch(`${repoBase()}/git/blobs/${j.sha}`, { headers: ghHeaders(), cache: 'no-store' });
     if (!br.ok) throw await ghError(br);
     content = (await br.json()).content;
   }
   return { data: JSON.parse(b64decode(content || '')), sha: j.sha };
 }
-async function ghPut(data, sha) {
-  const body = {
-    message: `更新卡片資料 ${new Date().toLocaleString('zh-TW', { hour12: false })}`,
-    content: b64encode(JSON.stringify(data, null, 2) + '\n'),
-    branch: settings.branch,
-  };
-  if (sha) body.sha = sha;
-  const r = await fetch(contentsUrl(false), { method: 'PUT', headers: ghHeaders(), body: JSON.stringify(body) });
-  if (r.status === 409 || r.status === 422) {
-    let msg = '';
-    try { msg = (await r.json()).message || ''; } catch { /* ignore */ }
-    const e = new Error(`GitHub 上的資料已經在別的地方被修改過。請先「匯出 JSON」備份，再重新載入。（${msg}）`);
-    e.conflict = true;
+async function ghPutData(data, sha) {
+  try {
+    return await ghPutFile(settings.path, b64encode(JSON.stringify(data, null, 2) + '\n'), sha,
+      `更新卡片資料 ${new Date().toLocaleString('zh-TW', { hour12: false })}`);
+  } catch (e) {
+    if (e.status === 409 || e.status === 422) {
+      const c = new Error(`GitHub 上的資料已經在別的地方（另一台裝置 / 分頁）被修改過。請先到「更多 → 設定」匯出 JSON 備份，再重新載入。（${e.message}）`);
+      c.conflict = true;
+      throw c;
+    }
     throw e;
   }
-  if (!r.ok) throw await ghError(r);
-  return (await r.json()).content.sha;
 }
 async function ghCheckRepo(s) {
-  const r = await fetch(`https://api.github.com/repos/${encodeURIComponent(s.owner)}/${encodeURIComponent(s.repo)}`, {
-    headers: { Authorization: `Bearer ${s.token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-    cache: 'no-store',
-  });
-  if (!r.ok) {
-    const saved = settings; settings = s;
-    try { throw await ghError(r); } finally { settings = saved; }
-  }
+  const r = await fetch(repoBase(s), { headers: ghHeaders(s.token), cache: 'no-store' });
+  if (!r.ok) throw await ghError(r);
   return r.json();
 }
+
+// ---------------------------------------------------------------- photos
+const photoCache = new Map(); // path -> Promise<objectURL>
+function loadPhoto(path) {
+  if (!photoCache.has(path)) {
+    const p = (async () => {
+      const r = await fetch(`${repoBase()}/contents/${encPath(path)}?ref=${encodeURIComponent(settings.branch)}`,
+        { headers: ghHeaders(undefined, 'application/vnd.github.raw+json') });
+      if (!r.ok) throw await ghError(r);
+      return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'image/jpeg' }));
+    })();
+    p.catch(() => photoCache.delete(path));
+    photoCache.set(path, p);
+  }
+  return photoCache.get(path);
+}
+function hydratePhotos(root = document) {
+  if (!isGithub()) return;
+  $$('img[data-photo]:not([src])', root).forEach(img => {
+    loadPhoto(img.dataset.photo).then(u => { img.src = u; }).catch(() => { img.classList.add('broken'); img.alt = '讀取失敗'; });
+  });
+}
+async function resizeImage(file, max = 1600, quality = 0.85) {
+  let src;
+  try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch {
+    src = await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error(`無法讀取「${file.name}」，格式可能不支援（請用 JPG / PNG）`));
+      i.src = URL.createObjectURL(file);
+    });
+  }
+  const k = Math.min(1, max / Math.max(src.width, src.height));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(src.width * k); cv.height = Math.round(src.height * k);
+  cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
+  return new Promise((res, rej) => cv.toBlob(b => (b ? res(b) : rej(new Error('圖片轉換失敗'))), 'image/jpeg', quality));
+}
+async function uploadPhoto(cardId, kind, file) {
+  const blob = await resizeImage(file);
+  const path = `photos/${cardId}/${Date.now().toString(36)}-${kind}.jpg`;
+  const b64 = bytesToB64(new Uint8Array(await blob.arrayBuffer()));
+  const sha = await ghPutFile(path, b64, null, `上傳照片 ${path}`);
+  photoCache.set(path, Promise.resolve(URL.createObjectURL(blob)));
+  return { path, kind, sha };
+}
+function deletePhotos(list) {
+  return Promise.allSettled(list.filter(p => p.sha).map(p => ghDeleteFile(p.path, p.sha, `刪除照片 ${p.path}`)));
+}
+function coverPhoto(c) { return (c.photos || []).find(p => p.kind === 'slab') || (c.photos || [])[0]; }
+
+const lightbox = $('#lightbox');
+function openLightbox(path, caption) {
+  const img = $('#lbImg');
+  img.removeAttribute('src');
+  $('#lbCap').textContent = caption || '';
+  loadPhoto(path).then(u => { img.src = u; }).catch(e => toast(e.message, 'err'));
+  lightbox.showModal();
+}
+lightbox.onclick = () => lightbox.close();
 
 // ---------------------------------------------------------------- load / save
 async function load() {
@@ -149,7 +222,7 @@ async function load() {
       state.data = normalize(readJSON(LS.local));
       state.sha = null;
     } else {
-      const r = await ghGet();
+      const r = await ghGetData();
       state.data = normalize(r.data);
       state.sha = r.sha;
       if (!r.data) toast('私有 repo 裡還沒有資料檔，第一次儲存時會自動建立');
@@ -165,23 +238,22 @@ async function load() {
 }
 
 async function save() {
-  if (!state.data || !isDirty() || state.saving) return;
+  if (!state.data || !isDirty() || state.saving) return false;
   state.saving = true;
   const rev = state.rev;
   setSync('儲存中…');
   updateSaveBtn();
   try {
-    if (settings.mode === 'local') {
-      localStorage.setItem(LS.local, JSON.stringify(state.data));
-    } else {
-      state.sha = await ghPut(state.data, state.sha);
-    }
+    if (settings.mode === 'local') localStorage.setItem(LS.local, JSON.stringify(state.data));
+    else state.sha = await ghPutData(state.data, state.sha);
     state.savedRev = rev;
     setSync(isDirty() ? '有未儲存的修改' : `已儲存 ${new Date().toLocaleTimeString('zh-TW', { hour12: false })}`, isDirty() ? 'dirty' : 'ok');
+    return true;
   } catch (e) {
     console.error(e);
     setSync('儲存失敗', 'err');
     toast(e.message, 'err', 8000);
+    return false;
   } finally {
     state.saving = false;
     updateSaveBtn();
@@ -210,6 +282,8 @@ const findCard = id => state.data.cards.find(c => c.id === id);
 const findSub = id => state.data.submissions.find(s => s.id === id);
 const subOf = c => (c.submissionId ? findSub(c.submissionId) : null);
 const cardSub = c => [c.year, c.set, c.cardNo].filter(Boolean).join(' · ');
+const money = n => `${state.data.currency || ''}${(Math.round(n * 100) / 100).toLocaleString('zh-TW', { maximumFractionDigits: 2 })}`;
+const normGrade = g => String(g ?? '').replace(/^psa\s*/i, '').trim().toUpperCase();
 
 function cardProgress(c) {
   const st = stages();
@@ -231,6 +305,17 @@ function cardProgress(c) {
     stageName: lastIdx < 0 ? '尚未開始' : st[lastIdx].name,
   };
 }
+// 批次層級的費用（運費、代送費、其他）平均分攤到該批每張卡
+function subFees(s) { return s ? num(s.shippingFee) + num(s.agentFee) + num(s.otherFee) : 0; }
+function cardCost(c) {
+  const s = subOf(c);
+  let share = 0;
+  if (s) {
+    const n = state.data.cards.filter(x => x.submissionId === s.id).length;
+    share = n ? subFees(s) / n : 0;
+  }
+  return num(c.gradingFee) + share;
+}
 
 function filteredCards() {
   const f = state.filters, q = f.q.trim().toLowerCase();
@@ -250,10 +335,9 @@ function filteredCards() {
 
 // ---------------------------------------------------------------- render
 function render() {
-  // 記住捲動位置
   const wrap = $('.table-wrap') || $('.board');
   const scroll = wrap ? [wrap.scrollLeft, wrap.scrollTop] : null;
-  const prevView = wrap ? (wrap.classList.contains('board') ? 'board' : 'table') : null;
+  const prevKind = wrap ? wrap.className : null;
 
   $$('#viewToggle button').forEach(b => b.classList.toggle('on', b.dataset.view === state.view));
   updateSaveBtn();
@@ -264,33 +348,35 @@ function render() {
     main.innerHTML = `<div class="empty"><p>還沒有連接資料。</p><button class="primary" data-act="settings">開啟設定</button></div>`;
     return;
   }
-  renderStats();
+  renderTopStats();
   renderFilterOptions();
 
   const cards = filteredCards();
   if (!state.data.cards.length) {
     main.innerHTML = `<div class="empty"><p>還沒有任何卡片。</p>
       <button class="primary" data-act="add">＋ 新增第一張卡片</button>
+      <button data-act="importCsv">從 CSV 匯入</button>
       ${settings?.mode === 'local' ? ' <button data-act="sample">載入範例資料</button>' : ''}</div>`;
     return;
   }
-  main.innerHTML = state.view === 'board' ? renderBoard(cards) : renderTable(cards);
+  if (state.view === 'board') main.innerHTML = renderBoard(cards);
+  else if (state.view === 'stats') main.innerHTML = renderStatsView(cards);
+  else main.innerHTML = mobileMQ.matches ? renderMobileList(cards) : renderTable(cards);
 
-  if (scroll && prevView === state.view) {
-    const w = $('.table-wrap') || $('.board');
-    if (w) { w.scrollLeft = scroll[0]; w.scrollTop = scroll[1]; }
-  }
+  const w = $('.table-wrap') || $('.board');
+  if (scroll && w && w.className === prevKind) { w.scrollLeft = scroll[0]; w.scrollTop = scroll[1]; }
+  hydratePhotos(main);
 }
 
-function renderStats() {
+function renderTopStats() {
   const ps = state.data.cards.map(cardProgress);
   const done = ps.filter(p => p.done);
-  const avg = done.length ? Math.round(done.reduce((a, p) => a + (p.total || 0), 0) / done.length) : null;
+  const avg = done.length ? Math.round(sum(done.map(p => p.total || 0)) / done.length) : null;
   $('#stats').innerHTML =
     `<span>共 <b>${ps.length}</b> 張</span>` +
     `<span>進行中 <b>${ps.filter(p => p.status === 'active').length}</b></span>` +
     `<span>已完成 <b>${done.length}</b></span>` +
-    (avg != null ? `<span>完成平均 <b>${avg}</b> 天</span>` : '');
+    (avg != null ? `<span class="hide-sm">完成平均 <b>${avg}</b> 天</span>` : '');
 }
 
 function renderFilterOptions() {
@@ -311,22 +397,34 @@ function renderFilterOptions() {
 function noMatch() {
   return `<div class="empty"><p>沒有符合篩選條件的卡片。</p><button data-act="clearFilters">清除篩選</button></div>`;
 }
+function badges(c, gradePrefix = '') {
+  return (c.limited ? `<span class="badge">${esc(c.limited)}</span>` : '') +
+    (c.auto ? '<span class="badge auto">簽名</span>' : '') +
+    (c.grade ? `<span class="badge grade">${gradePrefix}${esc(c.grade)}</span>` : '');
+}
+function thumb(c, cls = 'thumb') {
+  const p = isGithub() && coverPhoto(c);
+  return p ? `<img class="${cls}" data-photo="${esc(p.path)}" alt="">` : '';
+}
 
+// --- table (desktop)
 function renderTable(cards) {
   if (!cards.length) return noMatch();
   const st = stages();
   let h = `<div class="table-wrap"><table class="grid"><thead><tr>
     <th class="sticky-col">卡片</th><th>限量</th><th>簽名</th><th>批次 / 代送</th>
     ${st.map(s => `<th class="date-col">${esc(s.name)}</th>`).join('')}
-    <th>天數</th><th>分數</th><th>證書號碼</th></tr></thead><tbody>`;
+    <th>天數</th><th>分數</th><th>證書號碼</th><th>成本</th></tr></thead><tbody>`;
   for (const c of cards) h += tableRow(c);
   return h + '</tbody></table></div>';
 }
-
 function tableRow(c) {
-  const p = cardProgress(c), s = subOf(c);
+  const p = cardProgress(c), s = subOf(c), cost = cardCost(c);
+  const nPhotos = (c.photos || []).length;
   return `<tr class="st-${p.status}" data-id="${esc(c.id)}">
-    <td class="sticky-col"><button class="link" data-act="edit" data-id="${esc(c.id)}">${esc(c.title || '(未命名)')}</button><div class="sub">${esc(cardSub(c))}</div></td>
+    <td class="sticky-col"><div class="cell-card">${thumb(c)}<div>
+      <button class="link" data-act="edit" data-id="${esc(c.id)}">${esc(c.title || '(未命名)')}</button>
+      <div class="sub">${esc(cardSub(c))}${nPhotos ? ` · 📷${nPhotos}` : ''}</div></div></div></td>
     <td>${esc(c.limited)}</td>
     <td>${c.auto ? '<span class="badge auto">簽名</span>' : ''}</td>
     <td>${s ? `${esc(s.name)}<div class="sub">${esc(s.agent || '直送')}</div>` : '<span class="muted">—</span>'}</td>
@@ -337,6 +435,7 @@ function tableRow(c) {
     <td class="num c-days">${daysCell(p)}</td>
     <td>${c.grade ? `<span class="badge grade">${esc(c.grade)}</span>` : ''}</td>
     <td>${esc(c.certNo)}</td>
+    <td class="num">${cost ? money(cost) : ''}</td>
   </tr>`;
 }
 function daysCell(p) {
@@ -353,6 +452,27 @@ function refreshRow(c) {
   $('.c-days', tr).innerHTML = daysCell(p);
 }
 
+// --- list (mobile 表格模式)
+function renderMobileList(cards) {
+  if (!cards.length) return noMatch();
+  const st = stages();
+  return `<div class="mlist">${cards.map(c => {
+    const p = cardProgress(c), s = subOf(c);
+    const cur = p.lastIdx >= 0 ? c.dates[st[p.lastIdx].id] : '';
+    return `<article class="mcard st-${p.status}" data-act="edit" data-id="${esc(c.id)}">
+      ${thumb(c, 'mthumb')}
+      <div class="mbody">
+        <div class="t-title">${esc(c.title || '(未命名)')}</div>
+        <div class="sub">${esc(cardSub(c))}</div>
+        <div class="badges">${badges(c, 'PSA ')}</div>
+        <div class="mstage"><b>${esc(p.stageName)}</b>${cur ? ` · ${esc(cur.slice(5).replace('-', '/'))}` : ''}${p.total != null ? ` · 共 ${p.total} 天` : ''}</div>
+        <div class="dots" aria-hidden="true">${st.map((x, i) => `<i class="${c.dates[x.id] ? 'on' : ''}${i === p.lastIdx ? ' cur' : ''}"></i>`).join('')}</div>
+        <div class="sub">${s ? esc(s.name) + ' · ' + esc(s.agent || '直送') : '未分批'}</div>
+      </div></article>`;
+  }).join('')}</div>`;
+}
+
+// --- board
 function renderBoard(cards) {
   if (!cards.length) return noMatch();
   const st = stages();
@@ -371,21 +491,120 @@ function cardTile(c) {
   const cur = p.lastIdx >= 0 ? c.dates[stages()[p.lastIdx].id] : '';
   const stale = p.sinceLast != null && p.sinceLast >= 30;
   return `<article class="tile" draggable="true" data-act="edit" data-id="${esc(c.id)}">
+    ${thumb(c, 'tthumb')}
     <div class="t-title">${esc(c.title || '(未命名)')}</div>
     <div class="sub">${esc(cardSub(c))}</div>
-    <div class="badges">${c.limited ? `<span class="badge">${esc(c.limited)}</span>` : ''}${c.auto ? '<span class="badge auto">簽名</span>' : ''}${c.grade ? `<span class="badge grade">PSA ${esc(c.grade)}</span>` : ''}</div>
+    <div class="badges">${badges(c, 'PSA ')}</div>
     <div class="t-foot"><span>${s ? esc(s.name) + ' · ' + esc(s.agent || '直送') : ''}</span>
       <span>${cur ? esc(cur.slice(5).replace('-', '/')) : ''}${p.sinceLast != null ? ` · <span class="${stale ? 'stale' : ''}">${p.sinceLast} 天</span>` : ''}</span></div>
   </article>`;
 }
 
+// --- stats
+function gradeSort(a, b) {
+  const na = parseFloat(a), nb = parseFloat(b);
+  if (!isNaN(na) && !isNaN(nb)) return nb - na;
+  if (!isNaN(na)) return -1;
+  if (!isNaN(nb)) return 1;
+  return a.localeCompare(b);
+}
+function renderStatsView(cards) {
+  if (!cards.length) return noMatch();
+  const filtered = cards.length !== state.data.cards.length;
+  const graded = cards.filter(c => normGrade(c.grade));
+  const nums = graded.map(c => parseFloat(normGrade(c.grade))).filter(n => !isNaN(n));
+  const tens = nums.filter(n => n === 10).length;
+  const costs = cards.map(cardCost);
+  const totalCost = sum(costs);
+  const done = cards.map(cardProgress).filter(p => p.done);
+  const avgDays = done.length ? Math.round(sum(done.map(p => p.total || 0)) / done.length) : null;
+
+  // 分數分布
+  const counts = new Map();
+  graded.forEach(c => { const g = normGrade(c.grade); counts.set(g, (counts.get(g) || 0) + 1); });
+  const entries = [...counts.entries()].sort((a, b) => gradeSort(a[0], b[0]));
+  const max = Math.max(1, ...entries.map(e => e[1]));
+  const gradeChart = entries.length ? `
+    <div class="bars" role="img" aria-label="分數分布長條圖">
+      ${entries.map(([g, n]) => `<div class="bar-col" data-tip="PSA ${esc(g)}：${n} 張（${Math.round(n / graded.length * 100)}%）">
+        <span class="bar-val">${n}</span>
+        <div class="bar-track"><div class="bar" style="height:${(n / max) * 100}%"></div></div>
+        <span class="bar-lab">${esc(g)}</span></div>`).join('')}
+    </div>
+    <details class="tbl-toggle"><summary>以表格顯示</summary>
+      <table class="list"><thead><tr><th>分數</th><th>張數</th><th>比例</th></tr></thead><tbody>
+      ${entries.map(([g, n]) => `<tr><td>PSA ${esc(g)}</td><td>${n}</td><td>${Math.round(n / graded.length * 100)}%</td></tr>`).join('')}
+      </tbody></table></details>`
+    : '<p class="muted">還沒有卡片出分。在卡片裡填「分數」後就會出現。</p>';
+
+  // 依批次的費用
+  const groups = new Map();
+  cards.forEach(c => { const k = c.submissionId && findSub(c.submissionId) ? c.submissionId : ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); });
+  const rows = [...groups.entries()].map(([sid, list]) => {
+    const s = sid ? findSub(sid) : null;
+    const allInSub = s ? state.data.cards.filter(c => c.submissionId === s.id).length : list.length;
+    const ratio = s && allInSub ? list.length / allInSub : 1; // 篩選後只顯示屬於這些卡的分攤
+    const grading = sum(list.map(c => num(c.gradingFee)));
+    const ship = s ? num(s.shippingFee) * ratio : 0, agent = s ? num(s.agentFee) * ratio : 0, other = s ? num(s.otherFee) * ratio : 0;
+    const total = grading + ship + agent + other;
+    const ps = list.map(cardProgress).filter(p => p.done);
+    return { name: s ? s.name : '（未分批）', agentName: s ? (s.agent || '直送') : '—', n: list.length, grading, ship, agent, other, total,
+      days: ps.length ? Math.round(sum(ps.map(p => p.total || 0)) / ps.length) : null };
+  });
+  const tot = k => sum(rows.map(r => r[k]));
+  const m = v => (v ? money(v) : '<span class="muted">—</span>');
+  const costTable = `<div class="scroll-x"><table class="list num-right"><thead><tr>
+      <th>批次</th><th>代送</th><th>張數</th><th>送件費</th><th>運費</th><th>代送費</th><th>其他</th><th>總計</th><th>每張平均</th><th>完成平均天數</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.agentName)}</td><td>${r.n}</td><td>${m(r.grading)}</td><td>${m(r.ship)}</td><td>${m(r.agent)}</td><td>${m(r.other)}</td>
+      <td><b>${m(r.total)}</b></td><td>${m(r.total / r.n)}</td><td>${r.days ?? '<span class="muted">—</span>'}</td></tr>`).join('')}
+    </tbody><tfoot><tr><th>合計</th><th></th><th>${tot('n')}</th><th>${m(tot('grading'))}</th><th>${m(tot('ship'))}</th><th>${m(tot('agent'))}</th><th>${m(tot('other'))}</th>
+      <th>${m(tot('total'))}</th><th>${m(tot('total') / tot('n'))}</th><th></th></tr></tfoot></table></div>`;
+
+  // 依代送的速度
+  const byAgent = new Map();
+  cards.forEach(c => {
+    const a = subOf(c)?.agent || '直送 / 未指定';
+    const p = cardProgress(c);
+    if (!byAgent.has(a)) byAgent.set(a, { n: 0, done: [], grades: [] });
+    const g = byAgent.get(a);
+    g.n++;
+    if (p.done) g.done.push(p.total || 0);
+    const gn = parseFloat(normGrade(c.grade));
+    if (!isNaN(gn)) g.grades.push(gn);
+  });
+  const agentTable = `<table class="list num-right"><thead><tr><th>代送</th><th>張數</th><th>已完成</th><th>完成平均天數</th><th>PSA 10 比例</th></tr></thead><tbody>
+    ${[...byAgent.entries()].map(([a, g]) => `<tr><td>${esc(a)}</td><td>${g.n}</td><td>${g.done.length}</td>
+      <td>${g.done.length ? Math.round(sum(g.done) / g.done.length) : '<span class="muted">—</span>'}</td>
+      <td>${g.grades.length ? Math.round(g.grades.filter(x => x === 10).length / g.grades.length * 100) + '%' : '<span class="muted">—</span>'}</td></tr>`).join('')}
+    </tbody></table>`;
+
+  return `<div class="statsview">
+    ${filtered ? '<p class="muted">目前只統計符合篩選條件的卡片。</p>' : ''}
+    <div class="tiles">
+      <div class="tile-stat"><span>已出分</span><b>${graded.length}</b><small>/ ${cards.length} 張</small></div>
+      <div class="tile-stat"><span>PSA 10 比例</span><b>${nums.length ? Math.round(tens / nums.length * 100) + '%' : '—'}</b><small>${tens} 張 10 分</small></div>
+      <div class="tile-stat"><span>平均分數</span><b>${nums.length ? (sum(nums) / nums.length).toFixed(1) : '—'}</b><small>不含 AUTH 等非數字</small></div>
+      <div class="tile-stat"><span>總花費</span><b>${money(totalCost)}</b><small>每張平均 ${money(cards.length ? totalCost / cards.length : 0)}</small></div>
+      <div class="tile-stat"><span>完成平均</span><b>${avgDays ?? '—'}</b><small>天（${done.length} 張已完成）</small></div>
+    </div>
+    <section class="panel"><h3>分數分布</h3>${gradeChart}</section>
+    <section class="panel"><h3>費用（依批次）</h3>
+      <p class="muted small">送件費按每張卡加總；運費、代送費和其他費用填在批次上，按張數平均分攤到每張卡。</p>${costTable}</section>
+    <section class="panel"><h3>代送比較</h3>${agentTable}</section>
+  </div>`;
+}
+
 // ---------------------------------------------------------------- dialog helpers
 const dlg = $('#dlg');
+let dlgOnClose = null;
+dlg.addEventListener('close', () => { const f = dlgOnClose; dlgOnClose = null; if (f) f(); });
 function openDialog(html) {
+  const prev = dlgOnClose; dlgOnClose = null; if (prev) prev(); // 切換內容時，讓前一個對話框收尾
   $('#dlgBody').innerHTML = html;
   if (!dlg.open) dlg.showModal();
-  const first = $('#dlgBody input:not([type=hidden]):not([type=checkbox]), #dlgBody select');
-  if (first) setTimeout(() => first.focus(), 0);
+  dlg.scrollTop = 0;
+  const first = $('#dlgBody input:not([type=hidden]):not([type=checkbox]):not([type=file]), #dlgBody select');
+  if (first && !mobileMQ.matches) setTimeout(() => first.focus(), 0);
   return $('#dlgBody');
 }
 const closeDialog = () => dlg.close();
@@ -406,9 +625,14 @@ function openCard(id, template) {
   const c = id ? structuredClone(findCard(id)) : Object.assign({
     id: uid('c'), title: '', year: '', set: '', cardNo: '', limited: '', auto: false,
     submissionId: state.filters.sub && state.filters.sub !== '__none' ? state.filters.sub : '',
-    declaredValue: '', grade: '', certNo: '', note: '', dates: {},
+    declaredValue: '', gradingFee: '', grade: '', certNo: '', note: '', dates: {}, photos: [],
   }, template || {});
   const st = stages();
+  let photos = [...(c.photos || [])];
+  const uploaded = [];  // 這次打開對話框才上傳的
+  const removed = [];   // 這次標記刪除的
+  let committed = false, busy = 0;
+
   const root = openDialog(`
     <h2>${isNew ? '新增卡片' : '編輯卡片'}</h2>
     <div class="form-grid">
@@ -418,10 +642,11 @@ function openCard(id, template) {
       <label>卡號<input name="cardNo" value="${esc(c.cardNo)}" placeholder="#1"></label>
       <label>限量編號<input name="limited" value="${esc(c.limited)}" placeholder="23/99（非限量留空）"></label>
       <label class="check"><input type="checkbox" name="auto"${c.auto ? ' checked' : ''}> 簽名卡</label>
-      <label>送件批次<select name="submissionId">${subOptions(c.submissionId)}</select></label>
+      <label class="span2">送件批次<select name="submissionId">${subOptions(c.submissionId)}</select></label>
       <label>申報價值<input name="declaredValue" value="${esc(c.declaredValue)}" inputmode="decimal" placeholder="USD"></label>
+      <label>送件費（這張）<input name="gradingFee" value="${esc(c.gradingFee)}" inputmode="decimal" placeholder="${esc(state.data.currency)}"></label>
       <label>分數<input name="grade" value="${esc(c.grade)}" placeholder="10 / 9 / AUTH…"></label>
-      <label class="span2">證書號碼<input name="certNo" value="${esc(c.certNo)}"></label>
+      <label class="span3">證書號碼<input name="certNo" value="${esc(c.certNo)}"></label>
     </div>
     <h3>各階段日期 <span class="muted">（沒記錄到就留空）</span></h3>
     <div class="stage-dates">${st.map(s => `
@@ -431,6 +656,15 @@ function openCard(id, template) {
         <button type="button" class="small ghost" data-clear="${esc(s.id)}" title="清除">✕</button>
       </div>`).join('')}
     </div>
+    <h3>照片</h3>
+    ${isGithub() ? `
+      <div class="photo-actions">
+        <label class="btn">＋ 卡片照片<input type="file" accept="image/*" multiple hidden data-upload="card"></label>
+        <label class="btn">＋ 評級卡照片<input type="file" accept="image/*" multiple hidden data-upload="slab"></label>
+        <span class="muted small" id="upStatus">會自動縮小後存到私有 repo</span>
+      </div>
+      <div class="photos" id="photoGrid"></div>`
+    : '<p class="muted small">本機模式不能存照片，要改用 GitHub 模式才能上傳。</p>'}
     <label class="block">備註<textarea name="note" rows="2">${esc(c.note)}</textarea></label>
     <footer class="dlg-foot">
       ${isNew ? '' : '<button type="button" class="danger" data-k="del">刪除</button><button type="button" data-k="dup">複製成新卡片</button>'}
@@ -439,13 +673,47 @@ function openCard(id, template) {
       <button type="button" class="primary" data-k="ok">${isNew ? '新增' : '確定'}</button>
     </footer>`);
 
+  // 沒按確定就關掉 → 把這次上傳的照片刪掉，避免 repo 裡留下沒人用的檔案
+  dlgOnClose = () => { if (!committed && uploaded.length) deletePhotos(uploaded); };
+
+  const grid = $('#photoGrid', root);
+  const drawPhotos = () => {
+    if (!grid) return;
+    grid.innerHTML = photos.length ? photos.map((p, i) => `<figure>
+        <img data-photo="${esc(p.path)}" alt="${esc(PHOTO_KINDS[p.kind] || '')}" data-view="${i}">
+        <figcaption>${esc(PHOTO_KINDS[p.kind] || '照片')}</figcaption>
+        <button type="button" class="small del" data-delphoto="${i}" title="刪除照片">✕</button></figure>`).join('')
+      : '<p class="muted small">還沒有照片。</p>';
+    hydratePhotos(grid);
+  };
+  drawPhotos();
+
+  $$('input[data-upload]', root).forEach(inp => inp.addEventListener('change', async () => {
+    const files = [...inp.files];
+    inp.value = '';
+    if (!files.length) return;
+    const status = $('#upStatus', root);
+    busy++;
+    for (const [i, f] of files.entries()) {
+      status.textContent = `上傳中 ${i + 1}/${files.length}…`;
+      try {
+        const p = await uploadPhoto(c.id, inp.dataset.upload, f);
+        uploaded.push(p); photos.push(p);
+        if (committed || !dlg.open) { deletePhotos([p]); continue; } // 上傳期間對話框被關掉了
+        drawPhotos();
+      } catch (e) { toast(e.message, 'err', 6000); }
+    }
+    busy--;
+    status.textContent = '上傳完成';
+  }));
+
   const sel = $('select[name=submissionId]', root);
   sel.addEventListener('change', () => {
     if (sel.value !== '__new') return;
     const name = prompt('新批次名稱（例：2026-12 PSA Value 第1批）');
     if (!name || !name.trim()) { sel.value = c.submissionId || ''; return; }
     const agent = prompt('代送是哪一家？（直送就留空）') || '';
-    const s = { id: uid('s'), name: name.trim(), agent: agent.trim(), service: '', psaOrderNo: '', note: '' };
+    const s = { id: uid('s'), name: name.trim(), agent: agent.trim(), service: '', psaOrderNo: '', shippingFee: '', agentFee: '', otherFee: '', note: '' };
     state.data.submissions.push(s);
     markDirty();
     sel.innerHTML = subOptions(s.id);
@@ -458,38 +726,54 @@ function openCard(id, template) {
       ...c,
       title: v('title'), year: v('year'), set: v('set'), cardNo: v('cardNo'), limited: v('limited'),
       auto: $('[name=auto]', root).checked, submissionId: sel.value === '__new' ? '' : sel.value,
-      declaredValue: v('declaredValue'), grade: v('grade'), certNo: v('certNo'), note: $('[name=note]', root).value.trim(),
-      dates: {},
+      declaredValue: v('declaredValue'), gradingFee: v('gradingFee'), grade: v('grade'), certNo: v('certNo'),
+      note: $('[name=note]', root).value.trim(), dates: {}, photos: [...photos],
     };
     $$('input[data-stage]', root).forEach(i => { if (i.value) out.dates[i.dataset.stage] = i.value; });
     return out;
   };
 
-  root.onclick = e => {
+  root.onclick = async e => {
+    const img = e.target.closest('img[data-view]');
+    if (img) { const p = photos[+img.dataset.view]; openLightbox(p.path, `${c.title} · ${PHOTO_KINDS[p.kind] || ''}`); return; }
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.today) { $(`input[data-stage="${CSS.escape(t.dataset.today)}"]`, root).value = todayStr(); return; }
     if (t.dataset.clear) { $(`input[data-stage="${CSS.escape(t.dataset.clear)}"]`, root).value = ''; return; }
+    if (t.dataset.delphoto) {
+      const [p] = photos.splice(+t.dataset.delphoto, 1);
+      removed.push(p); drawPhotos(); return;
+    }
     switch (t.dataset.k) {
       case 'cancel': closeDialog(); break;
       case 'ok': {
+        if (busy) { toast('照片還在上傳，請稍等'); return; }
         const out = collect();
         if (!out.title) { toast('請填卡片名稱', 'err'); $('[name=title]', root).focus(); return; }
+        committed = true;
         if (isNew) state.data.cards.push(out);
         else state.data.cards[state.data.cards.findIndex(x => x.id === c.id)] = out;
         markDirty(); closeDialog(); render();
-        toast(isNew ? '已新增，記得按「儲存」' : '已更新，記得按「儲存」');
+        if (uploaded.length || removed.length) {
+          // 照片有變動：馬上存檔，再刪掉被移除的照片檔
+          if (await save()) { if (removed.length) deletePhotos(removed); toast('已儲存（含照片）'); }
+        } else toast(isNew ? '已新增，記得按「儲存」' : '已更新，記得按「儲存」');
         break;
       }
-      case 'del':
-        if (!confirm(`確定刪除「${c.title}」？`)) return;
+      case 'del': {
+        if (!confirm(`確定刪除「${c.title}」？${photos.length + removed.length ? '\n這張卡的照片也會一起刪除。' : ''}`)) return;
+        committed = true;
+        const allPhotos = [...photos, ...removed];
         state.data.cards = state.data.cards.filter(x => x.id !== c.id);
         markDirty(); closeDialog(); render();
+        if (allPhotos.length && await save()) deletePhotos(allPhotos);
         break;
+      }
       case 'dup': {
+        if (busy) { toast('照片還在上傳，請稍等'); return; }
         const out = collect();
-        openCard(null, { ...out, id: uid('c'), title: out.title, grade: '', certNo: '', limited: '', dates: { ...out.dates } });
-        toast('已複製，修改後按「新增」');
+        openCard(null, { ...out, id: uid('c'), grade: '', certNo: '', limited: '', photos: [], dates: { ...out.dates } });
+        toast('已複製（不含照片），修改後按「新增」');
         break;
       }
     }
@@ -502,11 +786,12 @@ function openSubs() {
   const count = id => state.data.cards.filter(c => c.submissionId === id).length;
   const root = openDialog(`
     <h2>送件批次</h2>
-    <p class="muted">同一次送出去的卡片放在同一個批次，就能一次幫整批填日期。</p>
-    ${subs.length ? `<table class="list"><thead><tr><th>批次</th><th>代送</th><th>服務等級</th><th>PSA 訂單號</th><th>張數</th><th></th></tr></thead><tbody>
-      ${subs.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.agent || '直送')}</td><td>${esc(s.service)}</td><td>${esc(s.psaOrderNo)}</td><td>${count(s.id)}</td>
-        <td><button type="button" class="small" data-edit="${esc(s.id)}">編輯 / 批次填日期</button></td></tr>`).join('')}
-    </tbody></table>` : '<div class="empty"><p>還沒有批次。</p></div>'}
+    <p class="muted">同一次送出去的卡片放在同一個批次，就能一次幫整批填日期和費用。</p>
+    ${subs.length ? `<div class="scroll-x"><table class="list"><thead><tr><th>批次</th><th>代送</th><th>服務等級</th><th>張數</th><th>批次費用</th><th></th></tr></thead><tbody>
+      ${subs.map(s => `<tr><td><b>${esc(s.name)}</b>${s.psaOrderNo ? `<div class="sub">PSA #${esc(s.psaOrderNo)}</div>` : ''}</td><td>${esc(s.agent || '直送')}</td><td>${esc(s.service)}</td><td>${count(s.id)}</td>
+        <td>${subFees(s) ? money(subFees(s)) : ''}</td>
+        <td><button type="button" class="small" data-edit="${esc(s.id)}">編輯</button></td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="empty"><p>還沒有批次。</p></div>'}
     <footer class="dlg-foot"><button type="button" data-k="new">＋ 新增批次</button><span class="spacer"></span><button type="button" data-k="close">關閉</button></footer>`);
   root.onclick = e => {
     const t = e.target.closest('button');
@@ -519,8 +804,9 @@ function openSubs() {
 
 function openSubEdit(id) {
   const isNew = !id;
-  const s = id ? { ...findSub(id) } : { id: uid('s'), name: '', agent: '', service: '', psaOrderNo: '', note: '' };
+  const s = id ? { ...findSub(id) } : { id: uid('s'), name: '', agent: '', service: '', psaOrderNo: '', shippingFee: '', agentFee: '', otherFee: '', note: '' };
   const n = id ? state.data.cards.filter(c => c.submissionId === id).length : 0;
+  const cur = esc(state.data.currency);
   const root = openDialog(`
     <h2>${isNew ? '新增批次' : '編輯批次'}</h2>
     ${agentDatalist()}
@@ -530,7 +816,11 @@ function openSubEdit(id) {
       <label>服務等級<input name="service" value="${esc(s.service)}" placeholder="Value / Regular / Express…"></label>
       <label>PSA 訂單號<input name="psaOrderNo" value="${esc(s.psaOrderNo)}"></label>
       <label>代送單號 / 備註<input name="note" value="${esc(s.note)}"></label>
+      <label>運費（整批）<input name="shippingFee" value="${esc(s.shippingFee)}" inputmode="decimal" placeholder="${cur}"></label>
+      <label>代送費（整批）<input name="agentFee" value="${esc(s.agentFee)}" inputmode="decimal" placeholder="${cur}"></label>
+      <label>其他費用（整批）<input name="otherFee" value="${esc(s.otherFee)}" inputmode="decimal" placeholder="關稅、保險…"></label>
     </div>
+    <p class="muted small">整批的費用會按張數平均分攤到每張卡。如果代送是按張收費，可以直接把總額填在「代送費」。</p>
     ${isNew ? '' : `
     <h3>一次幫整批填日期 <span class="muted">（這批有 ${n} 張）</span></h3>
     <div class="bulk">
@@ -539,7 +829,12 @@ function openSubEdit(id) {
       <label class="check" style="padding-top:0"><input type="checkbox" name="bOnlyEmpty" checked> 只填還是空白的卡片</label>
       <button type="button" class="primary" data-k="bulk"${n ? '' : ' disabled'}>套用</button>
     </div>
-    <p class="muted" style="font-size:12px">日期留空再套用 = 清除這批卡片在該階段的日期。</p>`}
+    <p class="muted small">日期留空再套用 = 清除這批卡片在該階段的日期。</p>
+    <h3>一次設定每張的送件費</h3>
+    <div class="bulk">
+      <label>每張送件費<input name="bFee" inputmode="decimal" placeholder="${cur}"></label>
+      <button type="button" class="primary" data-k="bulkFee"${n ? '' : ' disabled'}>套用到這批 ${n} 張</button>
+    </div>`}
     <footer class="dlg-foot">
       ${isNew ? '' : '<button type="button" class="danger" data-k="del">刪除批次</button>'}
       <span class="spacer"></span>
@@ -553,7 +848,8 @@ function openSubEdit(id) {
     switch (t.dataset.k) {
       case 'back': openSubs(); break;
       case 'ok': {
-        const out = { ...s, name: v('name'), agent: v('agent'), service: v('service'), psaOrderNo: v('psaOrderNo'), note: v('note') };
+        const out = { ...s, name: v('name'), agent: v('agent'), service: v('service'), psaOrderNo: v('psaOrderNo'), note: v('note'),
+          shippingFee: v('shippingFee'), agentFee: v('agentFee'), otherFee: v('otherFee') };
         if (!out.name) { toast('請填批次名稱', 'err'); return; }
         if (isNew) state.data.submissions.push(out);
         else state.data.submissions[state.data.submissions.findIndex(x => x.id === s.id)] = out;
@@ -580,6 +876,13 @@ function openSubEdit(id) {
         if (changed) markDirty();
         render();
         toast(`「${stageName}」已${date ? '填入 ' + date : '清除'}：${changed} 張卡片`);
+        break;
+      }
+      case 'bulkFee': {
+        const fee = v('bFee');
+        state.data.cards.forEach(c => { if (c.submissionId === s.id) c.gradingFee = fee; });
+        markDirty(); render();
+        toast(`已設定 ${n} 張卡片的送件費：${fee ? money(num(fee)) : '（清除）'}`);
         break;
       }
     }
@@ -666,6 +969,8 @@ function openSettings(firstRun) {
       <div class="note-box">Token 只會存在<b>這個瀏覽器</b>的 localStorage，不會出現在網頁原始碼或公開的 repo。
         請用 Fine-grained token，只授權資料 repo、只開 <b>Contents：Read and write</b>。在公用電腦用完請按「登出」。</div>
     </div>
+    ${state.data ? `<h3>其他</h3>
+    <div class="form-grid"><label>金額幣別符號<input name="currency" value="${esc(state.data.currency)}" placeholder="NT$"></label></div>` : ''}
     <h3>備份</h3>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button type="button" data-k="exportJson"${state.data ? '' : ' disabled'}>匯出 JSON 備份</button>
@@ -673,10 +978,10 @@ function openSettings(firstRun) {
       <input type="file" name="file" accept=".json,application/json" hidden>
     </div>
     <footer class="dlg-foot">
-      ${settings ? '<button type="button" class="danger" data-k="logout">登出（清除 token）</button>' : ''}
+      ${settings ? '<button type="button" class="danger" data-k="logout">登出</button>' : ''}
       <span class="spacer"></span>
       ${settings ? '<button type="button" data-k="cancel">取消</button>' : ''}
-      <button type="button" class="primary" data-k="ok">連接並載入</button>
+      <button type="button" class="primary" data-k="ok">${settings ? '確定' : '連接並載入'}</button>
     </footer>`);
   const modeSel = $('[name=mode]', root);
   const syncMode = () => { $('#ghFields', root).hidden = modeSel.value === 'local'; };
@@ -711,6 +1016,12 @@ function openSettings(firstRun) {
         const next = modeSel.value === 'local'
           ? { ...(settings || {}), mode: 'local' }
           : { mode: 'github', owner: v('owner'), repo: v('repo'), branch: v('branch') || 'main', path: v('path') || 'cards.json', token: v('token') };
+        const sameConn = settings && JSON.stringify(next) === JSON.stringify(settings);
+        if (state.data && $('[name=currency]', root)) {
+          const cur = $('[name=currency]', root).value.trim();
+          if (cur !== state.data.currency) { state.data.currency = cur; markDirty(); }
+        }
+        if (sameConn) { closeDialog(); render(); return; }
         if (next.mode === 'github') {
           if (!next.owner || !next.repo || !next.token) { toast('請填帳號、repo 和 token', 'err'); return; }
           t.disabled = true; t.textContent = '檢查中…';
@@ -719,11 +1030,12 @@ function openSettings(firstRun) {
             if (!repo.private && !confirm(`⚠️ ${repo.full_name} 是「公開」repo，任何人都看得到你的卡片資料！\n強烈建議改成私有 repo。仍要繼續？`)) return;
             if (repo.permissions && !repo.permissions.push) toast('注意：這個 token 只有讀取權限，將無法儲存', 'err', 6000);
           } catch (err) { toast(err.message, 'err', 6000); return; }
-          finally { t.disabled = false; t.textContent = '連接並載入'; }
+          finally { t.disabled = false; t.textContent = '確定'; }
         }
         if (isDirty() && !confirm('目前有未儲存的修改，切換後會遺失。確定？')) return;
         settings = next;
         localStorage.setItem(LS.settings, JSON.stringify(settings));
+        photoCache.clear();
         closeDialog();
         await load();
         break;
@@ -732,7 +1044,7 @@ function openSettings(firstRun) {
   };
 }
 
-// ---------------------------------------------------------------- export
+// ---------------------------------------------------------------- CSV
 function download(name, text, type) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -740,36 +1052,218 @@ function download(name, text, type) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+const csvCell = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const toCsv = rows => '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+
+// 匯出 / 匯入共用的欄位（第一個名稱是匯出時用的欄名，後面是匯入時也認得的別名）
+const CSV_CARD = [
+  ['id', ['ID']],
+  ['title', ['卡片名稱', '名稱', '球員', 'Player', 'Name']],
+  ['year', ['年份', 'Year']],
+  ['set', ['系列', 'Set']],
+  ['cardNo', ['卡號', 'Card No', 'Card #']],
+  ['limited', ['限量編號', '限量', 'Serial']],
+  ['auto', ['簽名', 'Auto']],
+];
+const CSV_SUB = [
+  ['subName', ['批次']],
+  ['agent', ['代送']],
+  ['service', ['服務等級']],
+  ['psaOrderNo', ['PSA 訂單號', 'PSA訂單號']],
+];
+const CSV_CARD2 = [
+  ['declaredValue', ['申報價值', 'Declared Value']],
+  ['gradingFee', ['送件費', 'Grading Fee']],
+];
+const CSV_TAIL = [
+  ['grade', ['分數', 'Grade']],
+  ['certNo', ['證書號碼', 'Cert', 'Cert No']],
+  ['note', ['備註', 'Note']],
+];
+const CSV_COMPUTED = ['目前階段', '總天數', '總成本'];
+
+function csvHeader() {
+  return [...CSV_CARD, ...CSV_SUB, ...CSV_CARD2].map(f => f[1][0])
+    .concat(stages().map(s => s.name), CSV_TAIL.map(f => f[1][0]));
+}
 function exportCsv() {
-  if (!state.data) return;
-  const st = stages();
-  const q = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const head = ['卡片名稱', '年份', '系列', '卡號', '限量編號', '簽名', '批次', '代送', '服務等級', 'PSA 訂單號', '申報價值', ...st.map(s => s.name), '目前階段', '總天數', '分數', '證書號碼', '備註'];
+  const head = [...csvHeader(), ...CSV_COMPUTED];
   const rows = filteredCards().map(c => {
     const s = subOf(c), p = cardProgress(c);
-    return [c.title, c.year, c.set, c.cardNo, c.limited, c.auto ? 'Y' : '', s?.name, s?.agent, s?.service, s?.psaOrderNo, c.declaredValue,
-      ...st.map(x => c.dates[x.id] || ''), p.stageName, p.total ?? '', c.grade, c.certNo, c.note];
+    return [c.id, c.title, c.year, c.set, c.cardNo, c.limited, c.auto ? 'Y' : '',
+      s?.name, s?.agent, s?.service, s?.psaOrderNo, c.declaredValue, c.gradingFee,
+      ...stages().map(x => c.dates[x.id] || ''), c.grade, c.certNo, c.note,
+      p.stageName, p.total ?? '', Math.round(cardCost(c) * 100) / 100 || ''];
   });
-  download(`psa-cards-${todayStr()}.csv`, '﻿' + [head, ...rows].map(r => r.map(q).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
+  download(`psa-cards-${todayStr()}.csv`, toCsv([head, ...rows]), 'text/csv;charset=utf-8');
+}
+function downloadTemplate() {
+  const head = csvHeader();
+  const ex = head.map(h => ({ '卡片名稱': 'Shohei Ohtani', '年份': '2018', '系列': 'Topps Chrome', '卡號': '#150', '限量編號': '23/99', '簽名': 'Y',
+    '批次': '2026-12 Value 第1批', '代送': '代送A', '服務等級': 'Value', '送件費': '800' }[h] ?? ''));
+  const st = stages();
+  if (st[0]) ex[head.indexOf(st[0].name)] = todayStr();
+  download('psa-cards-template.csv', toCsv([head, ex]), 'text/csv;charset=utf-8');
+}
+
+function parseCsv(t) {
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) {
+      if (ch === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; }
+      else f += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(f); f = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && t[i + 1] === '\n') i++;
+      row.push(f); rows.push(row); row = []; f = '';
+    } else f += ch;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows;
+}
+function normDate(v) {
+  v = String(v || '').trim();
+  if (!v) return '';
+  const mk = (y, m, d) => {
+    y = +y; m = +m; d = +d;
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCDate() === d ? `${y}-${pad(m)}-${pad(d)}` : null;
+  };
+  let m = v.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (m) return mk(m[1], m[2], m[3]);
+  m = v.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/); // Excel 英文格式 M/D/YYYY
+  if (m) return mk(m[3], m[1], m[2]);
+  return null;
+}
+const truthy = v => /^(y|yes|true|1|v|是|有|✓|✔|o)$/i.test(String(v || '').trim());
+
+async function importCsvFile(file) {
+  const buf = await file.arrayBuffer();
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch { text = new TextDecoder('big5').decode(buf); } // 中文 Excel 存的「CSV（逗號分隔）」通常是 Big5
+  text = text.replace(/^﻿/, '');
+  const rows = parseCsv(text).filter(r => r.some(x => x.trim()));
+  if (rows.length < 2) { toast('CSV 裡沒有資料列', 'err'); return; }
+  const head = rows[0].map(h => h.trim());
+  const findCol = names => head.findIndex(h => names.some(n => n.toLowerCase() === h.toLowerCase()));
+  const cols = {};
+  [...CSV_CARD, ...CSV_SUB, ...CSV_CARD2, ...CSV_TAIL].forEach(([k, names]) => { const i = findCol(names); if (i >= 0) cols[k] = i; });
+  const stageCols = stages().map(s => [s.id, findCol([s.name])]).filter(x => x[1] >= 0);
+  if (cols.title == null && cols.id == null) { toast('找不到「卡片名稱」欄位。請先下載 CSV 範本看看格式。', 'err', 6000); return; }
+  const known = new Set([...Object.values(cols), ...stageCols.map(x => x[1])]);
+  const ignored = head.filter((h, i) => h && !known.has(i) && !CSV_COMPUTED.includes(h));
+
+  const get = (r, k) => (cols[k] != null ? (r[cols[k]] ?? '').trim() : undefined);
+  const keyOf = c => [c.title, c.year, c.set, c.cardNo, c.limited].map(x => String(x || '').trim().toLowerCase()).join('|');
+  const existingKeys = new Set(state.data.cards.map(keyOf));
+  const plan = [], errors = [];
+  const newSubNames = new Set();
+  const subByName = name => state.data.submissions.find(s => s.name.trim().toLowerCase() === name.toLowerCase());
+
+  rows.slice(1).forEach((r, i) => {
+    const line = i + 2;
+    const id = get(r, 'id');
+    const target = id ? findCard(id) : null;
+    const title = get(r, 'title');
+    if (!target && !title) { errors.push(`第 ${line} 列：沒有卡片名稱，略過`); return; }
+    const fields = {};
+    for (const k of ['title', 'year', 'set', 'cardNo', 'limited', 'declaredValue', 'gradingFee', 'grade', 'certNo', 'note']) {
+      const v = get(r, k); if (v !== undefined) fields[k] = v;
+    }
+    if (cols.auto != null) fields.auto = truthy(get(r, 'auto'));
+    const dates = {};
+    for (const [sid, ci] of stageCols) {
+      const raw = (r[ci] ?? '').trim();
+      const d = normDate(raw);
+      if (d === null) { errors.push(`第 ${line} 列：「${raw}」看不懂是什麼日期，該欄留空`); dates[sid] = ''; }
+      else dates[sid] = d;
+    }
+    const subName = get(r, 'subName');
+    if (subName && !subByName(subName)) newSubNames.add(subName);
+    const sub = { agent: get(r, 'agent'), service: get(r, 'service'), psaOrderNo: get(r, 'psaOrderNo') };
+    const dup = !target && existingKeys.has(keyOf({ ...fields }));
+    plan.push({ target, fields, dates, subName, sub, dup });
+  });
+
+  const nUpd = plan.filter(p => p.target).length;
+  const nNew = plan.filter(p => !p.target && !p.dup).length;
+  const nDup = plan.filter(p => p.dup).length;
+  const root = openDialog(`
+    <h2>匯入 CSV：${esc(file.name)}</h2>
+    <ul class="import-sum">
+      <li>新增 <b>${nNew}</b> 張卡片</li>
+      ${nUpd ? `<li>更新 <b>${nUpd}</b> 張既有卡片（用 ID 欄比對；這些列的空白格會<b>清除</b>原本的值）</li>` : ''}
+      ${newSubNames.size ? `<li>新建 <b>${newSubNames.size}</b> 個批次：${[...newSubNames].map(esc).join('、')}</li>` : ''}
+      <li>認得的階段欄：${stageCols.length ? stageCols.map(([sid]) => esc(stages().find(s => s.id === sid).name)).join('、') : '<span class="muted">（沒有）</span>'}</li>
+      ${ignored.length ? `<li class="muted">看不懂、會忽略的欄位：${ignored.map(esc).join('、')}</li>` : ''}
+    </ul>
+    ${nDup ? `<label class="check" style="padding-top:0"><input type="checkbox" name="skipDup" checked> 略過 ${nDup} 列看起來已經存在的卡片（名稱、年份、系列、卡號、限量都相同）</label>` : ''}
+    ${errors.length ? `<div class="note-box"><b>注意：</b><br>${errors.slice(0, 12).map(esc).join('<br>')}${errors.length > 12 ? `<br>…還有 ${errors.length - 12} 項` : ''}</div>` : ''}
+    <footer class="dlg-foot"><span class="spacer"></span>
+      <button type="button" data-k="cancel">取消</button>
+      <button type="button" class="primary" data-k="ok">匯入</button></footer>`);
+  root.onclick = e => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.k === 'cancel') { closeDialog(); return; }
+    if (t.dataset.k !== 'ok') return;
+    const skipDup = $('[name=skipDup]', root)?.checked ?? true;
+    let added = 0, updated = 0;
+    for (const p of plan) {
+      if (p.dup && skipDup) continue;
+      // 批次
+      let subId;
+      if (p.subName !== undefined) {
+        if (!p.subName) subId = '';
+        else {
+          let s = subByName(p.subName);
+          if (!s) {
+            s = { id: uid('s'), name: p.subName, agent: '', service: '', psaOrderNo: '', shippingFee: '', agentFee: '', otherFee: '', note: '' };
+            state.data.submissions.push(s);
+          }
+          for (const k of ['agent', 'service', 'psaOrderNo']) if (p.sub[k] && !s[k]) s[k] = p.sub[k];
+          subId = s.id;
+        }
+      }
+      if (p.target) {
+        Object.assign(p.target, p.fields);
+        if (subId !== undefined) p.target.submissionId = subId;
+        for (const [sid, d] of Object.entries(p.dates)) { if (d) p.target.dates[sid] = d; else delete p.target.dates[sid]; }
+        updated++;
+      } else {
+        const c = { id: uid('c'), title: '', year: '', set: '', cardNo: '', limited: '', auto: false, submissionId: subId || '',
+          declaredValue: '', gradingFee: '', grade: '', certNo: '', note: '', dates: {}, photos: [], ...p.fields };
+        for (const [sid, d] of Object.entries(p.dates)) if (d) c.dates[sid] = d;
+        state.data.cards.push(c);
+        added++;
+      }
+    }
+    markDirty(); closeDialog(); render();
+    toast(`已匯入：新增 ${added} 張、更新 ${updated} 張。按「儲存」寫回。`, '', 5000);
+  };
 }
 
 // ---------------------------------------------------------------- sample data (本機試用)
 function loadSample() {
   const d = emptyData();
-  const s1 = { id: uid('s'), name: '2026-09 Value 第1批', agent: '代送A', service: 'Value', psaOrderNo: '24681357', note: '' };
-  const s2 = { id: uid('s'), name: '2026-11 Regular', agent: '代送B', service: 'Regular', psaOrderNo: '', note: '' };
+  const s1 = { id: uid('s'), name: '2026-09 Value 第1批', agent: '代送A', service: 'Value', psaOrderNo: '24681357', shippingFee: '600', agentFee: '1500', otherFee: '', note: '' };
+  const s2 = { id: uid('s'), name: '2026-11 Regular', agent: '代送B', service: 'Regular', psaOrderNo: '', shippingFee: '400', agentFee: '800', otherFee: '', note: '' };
   d.submissions.push(s1, s2);
-  const mk = (title, year, set, cardNo, limited, auto, sub, dates, grade = '', certNo = '') =>
-    ({ id: uid('c'), title, year, set, cardNo, limited, auto, submissionId: sub, declaredValue: '', grade, certNo, note: '', dates });
+  const mk = (title, year, set, cardNo, limited, auto, sub, fee, dates, grade = '', certNo = '') =>
+    ({ id: uid('c'), title, year, set, cardNo, limited, auto, submissionId: sub, declaredValue: '', gradingFee: fee, grade, certNo, note: '', dates, photos: [] });
+  const s1done = { to_agent: '2026-09-02', agent_recv: '2026-09-05', agent_ship: '2026-09-12', arrived: '2026-09-20', grading: '2026-10-28', psa_shipped: '2026-11-10', agent_back: '2026-11-18', received: '2026-11-22' };
   d.cards.push(
-    mk('Shohei Ohtani', '2018', 'Topps Chrome', '#150', '', false, s1.id,
-      { to_agent: '2026-09-02', agent_recv: '2026-09-05', agent_ship: '2026-09-12', arrived: '2026-09-20', grading: '2026-10-28', psa_shipped: '2026-11-10', agent_back: '2026-11-18', received: '2026-11-22' }, '10', '87654321'),
-    mk('Mike Trout', '2011', 'Topps Update', '#US175', '', false, s1.id,
-      { to_agent: '2026-09-02', agent_recv: '2026-09-05', agent_ship: '2026-09-12', arrived: '2026-09-20', grading: '2026-10-28', psa_shipped: '2026-11-10' }, '9'),
-    mk('Yoshinobu Yamamoto', '2024', 'Bowman Chrome', '#CPA-YY', '23/99', true, s2.id,
-      { to_agent: '2026-11-03', agent_recv: '2026-11-06' }),
-    mk('Pikachu', '2023', 'Pokémon 151', '#173', '', false, s2.id, { to_agent: '2026-11-03' }),
-    mk('Elly De La Cruz', '2023', 'Topps Chrome', '#USC1', '/50', true, '', {}),
+    mk('Shohei Ohtani', '2018', 'Topps Chrome', '#150', '', false, s1.id, '800', { ...s1done }, '10', '87654321'),
+    mk('Mike Trout', '2011', 'Topps Update', '#US175', '', false, s1.id, '800', { ...s1done }, '9'),
+    mk('Ken Griffey Jr.', '1989', 'Upper Deck', '#1', '', false, s1.id, '800', { ...s1done }, '8'),
+    mk('Ichiro', '2001', 'Bowman Chrome', '#338', '', false, s1.id, '800', { ...s1done }, '10'),
+    mk('Yoshinobu Yamamoto', '2024', 'Bowman Chrome', '#CPA-YY', '23/99', true, s2.id, '1500', { to_agent: '2026-11-03', agent_recv: '2026-11-06' }),
+    mk('Pikachu', '2023', 'Pokémon 151', '#173', '', false, s2.id, '800', { to_agent: '2026-11-03' }),
+    mk('Elly De La Cruz', '2023', 'Topps Chrome', '#USC1', '/50', true, '', '', {}),
   );
   state.data = d; markDirty(); render();
   toast('已載入範例資料（按「儲存」才會保存）');
@@ -788,25 +1282,45 @@ $('#fStatus').onchange = e => { state.filters.status = e.target.value; saveFilte
 $('#fSub').onchange = e => { state.filters.sub = e.target.value; saveFilters(); render(); };
 $('#fAgent').onchange = e => { state.filters.agent = e.target.value; saveFilters(); render(); };
 
-const needData = fn => () => { if (state.data) fn(); else openSettings(!settings); };
-$('#btnAddCard').onclick = needData(() => openCard(null));
-$('#btnSubs').onclick = needData(openSubs);
-$('#btnStages').onclick = needData(openStages);
-$('#btnExport').onclick = needData(exportCsv);
-$('#btnSettings').onclick = () => openSettings(false);
+const withData = fn => (...a) => { if (state.data) fn(...a); else openSettings(!settings); };
+const pickCsv = withData(() => $('#csvFile').click());
+$('#btnAddCard').onclick = withData(() => openCard(null));
+$('#btnSubs').onclick = withData(openSubs);
 $('#btnSave').onclick = save;
 $('#btnReload').onclick = () => {
   if (isDirty() && !confirm('有未儲存的修改，重新載入會遺失。確定？')) return;
+  photoCache.clear();
   load();
 };
+$('#csvFile').onchange = e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) importCsvFile(f).catch(err => toast('讀取 CSV 失敗：' + err.message, 'err'));
+};
+
+const menu = $('#moreMenu');
+menu.addEventListener('click', e => {
+  const b = e.target.closest('[data-menu]');
+  if (!b) return;
+  menu.open = false;
+  ({
+    stages: withData(openStages),
+    importCsv: pickCsv,
+    exportCsv: withData(exportCsv),
+    template: withData(downloadTemplate),
+    settings: () => openSettings(false),
+  })[b.dataset.menu]();
+});
+document.addEventListener('click', e => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
 
 const main = $('#main');
 main.addEventListener('click', e => {
   const t = e.target.closest('[data-act]');
-  if (!t) return;
+  if (!t || t.dataset.act === 'date') return;
   switch (t.dataset.act) {
     case 'edit': openCard(t.dataset.id); break;
     case 'add': openCard(null); break;
+    case 'importCsv': pickCsv(); break;
     case 'settings': openSettings(!settings); break;
     case 'sample': loadSample(); break;
     case 'clearFilters': state.filters = { q: '', status: '', sub: '', agent: '' }; saveFilters(); render(); break;
@@ -820,7 +1334,7 @@ main.addEventListener('change', e => {
   if (!c) return;
   if (i.value) c.dates[i.dataset.stage] = i.value; else delete c.dates[i.dataset.stage];
   i.classList.toggle('empty', !i.value);
-  markDirty(); refreshRow(c); renderStats();
+  markDirty(); refreshRow(c); renderTopStats();
 });
 
 // 看板拖拉：往後拖 = 把該階段日期設成今天
@@ -854,6 +1368,21 @@ main.addEventListener('drop', e => {
   markDirty(); render();
   toast(`「${c.title}」→ ${sg.name}：${todayStr()}（日期可點卡片修改）`);
 });
+
+// 統計圖的滑鼠提示
+const tip = $('#tip');
+main.addEventListener('mousemove', e => {
+  const t = e.target.closest('[data-tip]');
+  if (!t) { tip.hidden = true; return; }
+  tip.textContent = t.dataset.tip;
+  tip.hidden = false;
+  const x = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + 'px';
+  tip.style.top = (e.clientY - tip.offsetHeight - 10) + 'px';
+});
+main.addEventListener('mouseleave', () => { tip.hidden = true; });
+
+mobileMQ.addEventListener('change', () => { if (state.view === 'table') render(); });
 
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
