@@ -1699,6 +1699,26 @@ main.addEventListener('dragstart', hidePreview);
 
 mobileMQ.addEventListener('change', () => { if (state.view === 'table') render(); });
 
+// 主題：自動（跟系統）→ 淺色 → 深色
+const THEMES = { auto: ['🌓', '自動（跟系統）'], light: ['☀️', '淺色'], dark: ['🌙', '深色'] };
+function applyTheme(t) {
+  if (t === 'light' || t === 'dark') { document.documentElement.dataset.theme = t; localStorage.setItem('psa.theme', t); }
+  else { delete document.documentElement.dataset.theme; localStorage.removeItem('psa.theme'); t = 'auto'; }
+  const [icon, name] = THEMES[t];
+  const b = $('#btnTheme');
+  b.textContent = icon;
+  b.title = `外觀：${name}（點一下切換）`;
+  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  $('meta[name=theme-color]').content = dark ? '#1d2027' : '#c8102e';
+  return t;
+}
+let theme = applyTheme(localStorage.getItem('psa.theme') || 'auto');
+$('#btnTheme').onclick = () => {
+  theme = applyTheme({ auto: 'light', light: 'dark', dark: 'auto' }[theme]);
+  toast(`外觀：${THEMES[theme][1]}`);
+};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(theme));
+
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
 });

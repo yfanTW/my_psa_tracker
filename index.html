@@ -7,6 +7,10 @@
 <meta name="theme-color" content="#c8102e">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>PSA 送鑑追蹤</title>
+<script>
+  // 在畫面出現前套用主題，避免閃一下白色
+  (function () { var t = localStorage.getItem('psa.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; })();
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -15,6 +19,7 @@
   <div class="stats" id="stats"></div>
   <span class="spacer"></span>
   <span id="syncStatus" class="sync"></span>
+  <button id="btnTheme" type="button" title="切換淺色 / 深色"></button>
   <button id="btnReload" type="button" title="從 GitHub 重新載入">重新載入</button>
   <button id="btnSave" type="button" class="primary" disabled title="Ctrl+S">儲存</button>
 </header>
