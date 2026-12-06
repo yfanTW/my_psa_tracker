@@ -1309,9 +1309,10 @@ function openStages() {
 
 // ---------------------------------------------------------------- settings dialog
 function openSettings(firstRun) {
-  const s = settings || { mode: 'github', owner: 'yfanTW', repo: 'mine_psa_tracker_data', branch: 'main', path: 'cards.json', token: '' };
+  const s = settings || { mode: 'github', owner: '', repo: 'mine_psa_tracker_data', branch: 'main', path: 'cards.json', token: '' };
   const root = openDialog(`
     <h2>${firstRun ? '歡迎！先設定資料要存在哪裡' : '設定'}</h2>
+    ${firstRun ? '<p class="muted small">第一次使用？先看 <a href="guide.html" target="_blank" rel="noopener">使用說明</a>，照步驟建立私有 repo 和 token（約 10 分鐘）。</p>' : ''}
     <div class="form-grid">
       <label class="span3">資料存放位置
         <select name="mode">

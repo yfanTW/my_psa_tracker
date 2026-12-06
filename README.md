@@ -6,6 +6,8 @@
 - **卡片資料**放在私有 repo `mine_psa_tracker_data` 的 `cards.json`。網頁用你的 token 透過 GitHub API 讀寫，每次儲存都是一個 commit，所以有完整的修改歷史。
 - 沒有你的 token，打開網頁只會看到設定畫面，看不到任何資料。
 
+給其他人用的圖文說明和 SOP 在 [`guide.html`](https://yfanTW.github.io/my_psa_tracker/guide.html)（網頁「更多」選單裡也有連結）。
+
 ## 一次性設定（約 10 分鐘）
 
 ### 1. 建立私有資料 repo

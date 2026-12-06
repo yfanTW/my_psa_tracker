@@ -100,8 +100,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.15);
   padding: 4px; display: flex; flex-direction: column;
 }
-.menu-pop button { border: 0; text-align: left; padding: 8px 10px; }
-.menu-pop button:hover { background: var(--bg); }
+.menu-pop button, .menu-pop a { border: 0; text-align: left; padding: 8px 10px; }
+.menu-pop a { color: var(--text); text-decoration: none; font-size: 14px; border-radius: 6px; }
+.menu-pop button:hover, .menu-pop a:hover { background: var(--bg); }
 .menu-pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 
 /* 篩選 / 排序 */

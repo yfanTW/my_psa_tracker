@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#c8102e">
+<title>使用說明 · PSA 送鑑追蹤</title>
+<script>
+  (function () { var t = localStorage.getItem('psa.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; })();
+</script>
+<style>
+:root {
+  --bg: #f5f6f8; --panel: #fff; --text: #1d2330; --muted: #6b7385; --line: #e2e5ea;
+  --accent: #c8102e; --accent-soft: #fbe7ea; --ok: #1a7f4b; --ok-soft: #e3f5ea;
+  --warn: #8a5f00; --warn-soft: #fff6dc; --code: #eef0f4;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #14161b; --panel: #1d2027; --text: #e7e9ee; --muted: #9aa1b1; --line: #2e323c;
+  --accent: #ff4d63; --accent-soft: #3a1c22; --ok: #4fd18b; --ok-soft: #173326;
+  --warn: #ffc94d; --warn-soft: #3a321a; --code: #272b34;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14161b; --panel: #1d2027; --text: #e7e9ee; --muted: #9aa1b1; --line: #2e323c;
+    --accent: #ff4d63; --accent-soft: #3a1c22; --ok: #4fd18b; --ok-soft: #173326;
+    --warn: #ffc94d; --warn-soft: #3a321a; --code: #272b34;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+a { color: var(--accent); }
+.top { background: var(--panel); border-bottom: 1px solid var(--line); }
+.top .in { max-width: 860px; margin: 0 auto; padding: 14px 20px; display: flex; align-items: center; gap: 12px; }
+.top b { font-size: 16px; display: flex; align-items: center; gap: 8px; }
+.top b::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--accent); }
+.top .sp { flex: 1; }
+.btn { display: inline-block; padding: 7px 14px; border-radius: 8px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
+.btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); font-weight: 500; }
+main { max-width: 860px; margin: 0 auto; padding: 8px 20px 80px; }
+h1 { font-size: 28px; line-height: 1.3; margin: 32px 0 8px; }
+.lead { color: var(--muted); font-size: 16px; margin: 0 0 24px; }
+h2 { font-size: 21px; margin: 48px 0 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+h2 .n { display: inline-block; min-width: 30px; color: var(--accent); }
+h3 { font-size: 16px; margin: 26px 0 6px; }
+p, li { max-width: 70ch; }
+code, kbd { font-family: ui-monospace, Consolas, monospace; font-size: .9em; background: var(--code); padding: 1px 5px; border-radius: 4px; }
+kbd { border: 1px solid var(--line); border-bottom-width: 2px; }
+.toc { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 20px; }
+.toc ol { margin: 4px 0; padding-left: 20px; columns: 2; column-gap: 32px; }
+.toc li { break-inside: avoid; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.card b { display: block; margin-bottom: 4px; }
+.card span { color: var(--muted); font-size: 14px; line-height: 1.6; display: block; }
+ol.steps { list-style: none; counter-reset: s; padding: 0; margin: 12px 0; }
+ol.steps > li { counter-increment: s; position: relative; padding: 0 0 18px 44px; max-width: none; }
+ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 14px; display: grid; place-items: center; }
+ol.steps > li:not(:last-child)::after { content: ""; position: absolute; left: 13.5px; top: 32px; bottom: 4px; width: 1px; background: var(--line); }
+ol.steps > li > b:first-child { display: block; }
+ol.steps ul { margin: 4px 0 0; padding-left: 20px; }
+.note { border-left: 3px solid var(--warn); background: var(--warn-soft); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 14px 0; }
+.note.ok { border-color: var(--ok); background: var(--ok-soft); }
+.note.danger { border-color: var(--accent); background: var(--accent-soft); }
+.note p { margin: 0; }
+table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 14px; margin: 12px 0; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { background: var(--code); font-weight: 600; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+.flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; font-size: 13px; }
+.flow span { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+.flow span.psa { border-color: var(--accent); }
+.flow i { color: var(--muted); font-style: normal; }
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; margin: 8px 0; }
+details summary { cursor: pointer; font-weight: 600; }
+details[open] summary { margin-bottom: 6px; }
+footer { color: var(--muted); font-size: 13px; text-align: center; padding: 24px; }
+@media (max-width: 640px) {
+  h1 { font-size: 24px; }
+  .cards { grid-template-columns: 1fr; }
+  .toc ol { columns: 1; }
+  table { display: block; overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+<header class="top"><div class="in">
+  <b>PSA 送鑑追蹤 · 使用說明</b><span class="sp"></span>
+  <a class="btn" href="./">打開追蹤網頁</a>
+</div></header>
+
+<main>
+<h1>用這個網頁追蹤你的 PSA 送鑑</h1>
+<p class="lead">記錄每張卡從寄出、PSA 各個階段，到拿回卡片的日期，還有分數、費用和付款狀態。不用安裝任何東西，電腦和手機的瀏覽器都能用。</p>
+
+<nav class="toc" aria-label="目錄"><b>目錄</b>
+  <ol>
+    <li><a href="#how">運作方式與安全性</a></li>
+    <li><a href="#setup">SOP 一：第一次設定（約 10 分鐘）</a></li>
+    <li><a href="#device">SOP 二：在手機 / 其他電腦使用</a></li>
+    <li><a href="#daily">SOP 三：每次送件的流程</a></li>
+    <li><a href="#features">各功能說明</a></li>
+    <li><a href="#faq">常見問題</a></li>
+    <li><a href="#own">進階：架一份自己的網頁</a></li>
+  </ol>
+</nav>
+
+<h2 id="how"><span class="n">1</span>運作方式與安全性</h2>
+<p>這個網頁本身是公開的，但<b>它不存任何人的資料</b>。每個人的卡片資料都存在自己 GitHub 帳號下的<b>私有 repo</b>，網頁用你自己產生的 token 讀寫。</p>
+<div class="cards">
+  <div class="card"><b>資料在你自己的帳號</b><span>卡片資料存在你的私有 repo，照片在同一個 repo 的 <code>photos/</code>。別人（包括網頁作者）都看不到。</span></div>
+  <div class="card"><b>Token 只存在你的瀏覽器</b><span>不會傳給網頁作者，也不會出現在任何公開的地方。每台裝置各自輸入一次。</span></div>
+  <div class="card"><b>每次儲存都有紀錄</b><span>每按一次「儲存」就是一個 GitHub commit，改錯了可以從歷史紀錄找回來。</span></div>
+</div>
+<p>你需要準備的只有一個 <b>GitHub 帳號</b>（免費）。還沒有的話，先到 <a href="https://github.com/signup" target="_blank" rel="noopener">github.com/signup</a> 註冊。</p>
+<div class="note"><p>只想先試試看？打開網頁後，「資料存放位置」選「只存在這個瀏覽器」，不需要 GitHub 也能用，還能載入範例資料。但資料只在那個瀏覽器裡，清除瀏覽器資料就會不見，也不能上傳照片。</p></div>
+
+<h2 id="setup"><span class="n">2</span>SOP 一：第一次設定</h2>
+<p>這幾步只要做一次，建議用電腦操作。</p>
+
+<h3>A. 建立私有資料 repo</h3>
+<ol class="steps">
+  <li><b>登入 GitHub，按右上角「＋」→「New repository」。</b></li>
+  <li><b>Repository name 填 <code>mine_psa_tracker_data</code>。</b>
+    <ul><li>這是網頁預設的名稱，用這個最省事。想取別的名字也可以，之後在網頁設定裡改成一樣的就好。</li></ul></li>
+  <li><b>一定要選 <code>Private</code>。</b>
+    <ul><li>選成 Public 的話，任何人都看得到你的卡片資料。網頁連接時也會檢查，是公開的就會警告你。</li></ul></li>
+  <li><b>勾選「Add a README file」，然後按「Create repository」。</b>
+    <ul><li>repo 不能是空的，有 README 就可以了。<code>cards.json</code> 不用自己建，第一次儲存時網頁會自動建立。</li></ul></li>
+</ol>
+
+<h3>B. 產生 Fine-grained token</h3>
+<p>Token 就像一把只能開這個 repo 的鑰匙，網頁要靠它讀寫你的資料。</p>
+<ol class="steps">
+  <li><b>到 GitHub 的 token 頁面。</b>
+    <ul><li>右上角頭像 →「Settings」→ 左邊最下面「Developer settings」→「Personal access tokens」→「Fine-grained tokens」→「Generate new token」。</li>
+    <li>或直接打開 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a>。</li></ul></li>
+  <li><b>Token name 隨便取，例如 <code>PSA tracker</code>。Expiration 選一個期限，例如 1 年。</b>
+    <ul><li>到期後網頁會讀不到資料，再照這幾步產生一個新的、貼回網頁設定就好，資料不會不見。</li></ul></li>
+  <li><b>Repository access 選「Only select repositories」，只勾 <code>mine_psa_tracker_data</code>。</b>
+    <ul><li>不要選「All repositories」，這樣就算 token 外流，也碰不到你其他的 repo。</li></ul></li>
+  <li><b>Permissions → Repository permissions → 找到「Contents」，改成「Read and write」。</b>
+    <ul><li>其他權限都不用開（「Metadata: Read-only」會自動帶上，是正常的）。</li></ul></li>
+  <li><b>按「Generate token」，複製 <code>github_pat_</code> 開頭的那串字。</b>
+    <ul><li>這串字只會顯示一次。先貼到網頁設定裡，離開頁面後就看不到了（忘了就重新產生一個）。</li></ul></li>
+</ol>
+<div class="note danger"><p><b>Token 不要傳給任何人</b>，包括網頁作者，也不要貼在聊天、截圖或公開的地方。有 token 的人就能讀寫你的資料。萬一外流，到同一個 token 頁面按「Delete」作廢，再產生新的。</p></div>
+
+<h3>C. 連接網頁</h3>
+<ol class="steps">
+  <li><b>打開 <a href="./">追蹤網頁</a>。</b>第一次打開會直接出現設定畫面。</li>
+  <li><b>「資料存放位置」選「GitHub 私有 repo」，然後填：</b>
+    <table>
+      <thead><tr><th>欄位</th><th>填什麼</th></tr></thead>
+      <tbody>
+        <tr><td>GitHub 帳號</td><td>你自己的 GitHub 帳號名稱（網址 <code>github.com/<b>這一段</b></code>）</td></tr>
+        <tr><td>私有資料 repo</td><td><code>mine_psa_tracker_data</code>（或你在 A 取的名字）</td></tr>
+        <tr><td>分支</td><td><code>main</code>（不用改）</td></tr>
+        <tr><td>資料檔路徑</td><td><code>cards.json</code>（不用改）</td></tr>
+        <tr><td>Personal Access Token</td><td>剛剛複製的 <code>github_pat_…</code></td></tr>
+      </tbody>
+    </table></li>
+  <li><b>按「連接並載入」。</b>網頁會檢查 repo 是不是私有的、token 有沒有寫入權限，通過後就會出現空的卡片列表。</li>
+  <li><b>按「＋ 新增第一張卡片」試著加一張，再按右上角「儲存」。</b>回到 GitHub 的 repo 看，多了一個 <code>cards.json</code> 就代表設定成功。</li>
+</ol>
+<div class="note ok"><p>已經有 Excel 紀錄的話，可以從「更多 → 下載 CSV 範本」照格式整理好，再用「更多 → 匯入 CSV」一次匯入。</p></div>
+
+<h2 id="device"><span class="n">3</span>SOP 二：在手機 / 其他電腦使用</h2>
+<ol class="steps">
+  <li><b>在那台裝置打開同一個網頁網址。</b>手機可以用瀏覽器的「加入主畫面」，用起來就像 App。</li>
+  <li><b>填同樣的帳號、repo 和 token，按「連接並載入」。</b>
+    <ul><li>Token 可以用同一組，也可以每台裝置產生一組，之後要停用某台比較方便。</li>
+    <li>手機上要輸入 token，可以從自己的密碼管理工具複製。不要用聊天軟體傳給自己。</li></ul></li>
+  <li><b>在公用電腦或別人的電腦用完，到「更多 → 設定」按「登出」。</b>這樣 token 就會從那個瀏覽器清掉。</li>
+</ol>
+<div class="note"><p>兩台裝置<b>不要同時改資料</b>。在一台存完，另一台按右上角「重新載入」拿到最新資料後再改，否則儲存時會出現衝突提醒。</p></div>
+
+<h2 id="daily"><span class="n">4</span>SOP 三：每次送件的流程</h2>
+<p>預設的階段如下，送代送的卡會經過全部階段；直送 PSA 的卡，前後的代送階段留空就好。</p>
+<div class="flow">
+  <span>寄給代送</span><i>→</i><span>代送收件</span><i>→</i><span>代送寄出 PSA</span><i>→</i>
+  <span class="psa">PSA 收件</span><i>→</i><span class="psa">Order Verification</span><i>→</i><span class="psa">Research &amp; ID</span><i>→</i>
+  <span class="psa">Auth &amp; Grading</span><i>→</i><span class="psa">Encapsulation</span><i>→</i><span class="psa">Holder &amp; Label Review</span><i>→</i>
+  <span class="psa">Grades Ready</span><i>→</i><span class="psa">Complete</span><i>→</i><span>代送收回</span><i>→</i><span>收到</span>
+</div>
+<p class="lead" style="font-size:14px;margin:0">紅框是 PSA 網站上顯示的進度，名稱跟 PSA 一樣，照著填就好。階段可以在「更多 → 階段設定」改名、新增、刪除。</p>
+
+<ol class="steps">
+  <li><b>寄出前：建立送件批次。</b>
+    <ul><li>按「送件批次」→「新增批次」，填批次名稱（例：<code>2026-12 Value 第1批</code>）、代送、送鑑定方案。</li>
+    <li>直接在 eBay 購買後寄 PSA 的，批次名稱或代送寫「eBay」，PSA 到 Complete 就會算完成。</li></ul></li>
+  <li><b>新增卡片，選到這個批次。</b>
+    <ul><li>填球員、卡片名稱、年份、系列、卡號、限量編號、是否簽名卡、鑑定費。</li>
+    <li>同一批很多張類似的卡，可以用「複製成新卡片」再改不同的地方。</li></ul></li>
+  <li><b>寄出當天：整批填「寄給代送」的日期。</b>
+    <ul><li>到「送件批次」編輯這批，用「一次幫整批填日期」選階段和日期，按「套用」。</li></ul></li>
+  <li><b>之後每次進度更新：填那個階段的日期。</b>有三種方法，挑順手的：
+    <ul><li><b>表格</b>：直接點那張卡在那個階段的日期格子。</li>
+    <li><b>整批</b>：同一批一起前進時，用送件批次裡的「一次幫整批填日期」。</li>
+    <li><b>看板</b>：把卡片拖到右邊的階段，日期會設成今天。</li></ul></li>
+  <li><b>出分後：填卡片分數和 PSA 編號。</b>
+    <ul><li>簽名卡有簽名分數的話也一起填。PSA 編號旁邊的小圖示可以直接打開 PSA 官網的證書頁。</li></ul></li>
+  <li><b>付款後：標成已付款。</b>
+    <ul><li>表格最右邊「付款」欄點一下就會切換。整批付的話，到送件批次用「整批標成已付款」。</li></ul></li>
+  <li><b>拿到卡片：填「收到」的日期，這張卡就算完成。</b>可以順便上傳卡片和評級卡的正反面照片。</li>
+</ol>
+<div class="note danger"><p><b>改完記得按右上角「儲存」</b>（或按 <kbd>Ctrl</kbd> + <kbd>S</kbd>），才會寫回 GitHub。還沒儲存就關掉網頁，網頁會提醒你。</p></div>
+
+<h2 id="features"><span class="n">5</span>各功能說明</h2>
+<table>
+  <thead><tr><th>功能</th><th>說明</th></tr></thead>
+  <tbody>
+    <tr><td>表格 / 看板 / 統計</td><td>左上角切換。手機上的表格會變成卡片列表。</td></tr>
+    <tr><td>目前階段</td><td>最後一個有填日期的階段，表格裡用紅色底線標示。天數欄會顯示總天數，和卡在目前階段幾天。</td></tr>
+    <tr><td>搜尋與篩選</td><td>搜尋框可以找球員、卡片、批次、PSA 編號。旁邊可以依狀態、批次、代送篩選；「篩選 / 排序」裡還有方案、簽名、分數、年份、階段、照片、付款。</td></tr>
+    <tr><td>排序</td><td>預設依收件日期（代送收件，沒有就用 PSA 收件），同一天再依 PSA 編號。點表格的欄位標題也能排序。</td></tr>
+    <tr><td>統計</td><td>分數分布、PSA 10 比例、各種圓餅圖、費用、未付款金額、各代送的速度比較。統計範圍跟著目前的篩選條件。</td></tr>
+    <tr><td>費用</td><td>每張卡填鑑定費；運費、代送費、其他費用填在批次上，會按張數平均分攤到每張卡。</td></tr>
+    <tr><td>照片</td><td>每張卡可以放卡片正反面、評級卡正反面四張，會自動縮小後存在你的私有 repo。滑鼠移到縮圖上可以預覽，點一下放大。</td></tr>
+    <tr><td>CSV 匯入 / 匯出</td><td>在「更多」選單。匯出會照目前的篩選和排序，可以用 Excel 打開。匯入時有 ID 的列會更新原本的卡，沒有 ID 的會新增。</td></tr>
+    <tr><td>備份</td><td>GitHub 本身就有每次儲存的紀錄。想另外留一份，可以用「更多 → 設定 → 匯出 JSON 備份」。</td></tr>
+    <tr><td>深色模式</td><td>右上角的圖示可以切換淺色、深色或跟著系統。</td></tr>
+  </tbody>
+</table>
+
+<h2 id="faq"><span class="n">6</span>常見問題</h2>
+<details><summary>出現「GitHub 401：Token 無效或已過期」</summary>
+  <p>Token 到期或被刪掉了。照 <a href="#setup">SOP 一的 B</a> 產生新的 token，到「更多 → 設定」貼上，按「確定」。資料都還在，不會不見。</p></details>
+<details><summary>出現「GitHub 403：Token 權限不足」</summary>
+  <p>Token 沒有開「Contents：Read and write」。到 GitHub 的 token 頁面編輯那組 token，把 Contents 改成 Read and write。</p></details>
+<details><summary>出現「GitHub 404：找不到 repo」</summary>
+  <p>通常是三種情況之一：帳號或 repo 名稱打錯（大小寫也要一樣）、token 沒有勾到這個 repo、或 repo 還沒建立。到設定畫面檢查一下。</p></details>
+<details><summary>儲存時說資料「已經在別的地方被修改過」</summary>
+  <p>另一台裝置或另一個分頁先存過了。先到「更多 → 設定」匯出 JSON 備份（保住你這邊的修改），再按「重新載入」拿最新資料，把剛剛的修改補上後儲存。</p></details>
+<details><summary>換手機、換電腦，資料會不見嗎？</summary>
+  <p>不會。資料在你的 GitHub 私有 repo，新裝置照 <a href="#device">SOP 二</a> 連上就有。</p></details>
+<details><summary>改錯了想找回之前的資料</summary>
+  <p>到 GitHub 你的資料 repo，點 <code>cards.json</code> →「History」，可以看到每次儲存的版本。找到想要的那一版，下載後用「更多 → 設定 → 匯入 JSON」匯回去，再按儲存。</p></details>
+<details><summary>網頁作者看得到我的資料嗎？</summary>
+  <p>看不到。資料在你自己的私有 repo，token 只存在你的瀏覽器，網頁不會把它傳到別的地方。這個網頁的原始碼是公開的，任何人都能檢查。如果還是不放心，可以照下面的「進階」架一份完全屬於你的。</p></details>
+
+<h2 id="own"><span class="n">7</span>進階：架一份自己的網頁</h2>
+<p>直接用上面的網址就夠了。如果你想自己改功能，或不想依賴別人的網頁，可以複製一份程式碼放到自己的帳號：</p>
+<ol class="steps">
+  <li><b>打開 <a href="https://github.com/yfanTW/my_psa_tracker" target="_blank" rel="noopener">程式碼 repo</a>，按右上角「Fork」，建立到自己的帳號。</b></li>
+  <li><b>到你 fork 出來的 repo →「Settings」→「Pages」。</b>Source 選「Deploy from a branch」，分支選 <code>main</code>、資料夾選 <code>/ (root)</code>，按「Save」。</li>
+  <li><b>等大約 1 分鐘，網址會是 <code>https://你的帳號.github.io/my_psa_tracker/</code>。</b>之後照 <a href="#setup">SOP 一</a> 連到你的私有資料 repo 就好。</li>
+</ol>
+<div class="note"><p>程式碼 repo 是公開的（免費的 GitHub Pages 只能發布公開 repo），所以<b>不要把卡片資料或 token 放進去</b>。資料一律放在私有資料 repo。</p></div>
+
+<p style="margin-top:40px"><a class="btn" href="./">開始使用 →</a></p>
+</main>
+<footer>PSA 送鑑追蹤 · 本網頁與 PSA（Professional Sports Authenticator）沒有任何關係</footer>
+</body>
+</html>
