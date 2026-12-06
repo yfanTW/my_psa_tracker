@@ -24,8 +24,9 @@ function b64decode(b64) {
 }
 
 // ---------------------------------------------------------------- constants & state
-const LS = { settings: 'psa.settings', local: 'psa.localData', view: 'psa.view', filters: 'psa.filters', sort: 'psa.sort', psaToken: 'psa.psaApiToken' };
+const LS = { settings: 'psa.settings', local: 'psa.localData', view: 'psa.view', filters: 'psa.filters', sort: 'psa.sort.v2', psaToken: 'psa.psaApiToken' };
 const EMPTY_FILTERS = { q: '', status: '', sub: '', agent: '', plan: '', auto: '', grade: '', year: '', stage: '', photo: '' };
+const DEFAULT_SORT = { key: 'recv', dir: 'asc' }; // 預設依收件日期（代送收件，沒有就用 PSA 收件）
 const MORE_FILTERS = ['plan', 'auto', 'grade', 'year', 'stage', 'photo']; // 收在「篩選 / 排序」選單裡的
 
 const DEFAULT_STAGES = [
@@ -63,7 +64,7 @@ const state = {
   saving: false,
   view: localStorage.getItem(LS.view) || 'table',
   filters: Object.assign({ ...EMPTY_FILTERS }, readJSON(LS.filters) || {}),
-  sort: Object.assign({ key: '', dir: 'asc' }, readJSON(LS.sort) || {}),
+  sort: Object.assign({ ...DEFAULT_SORT }, readJSON(LS.sort) || {}),
 };
 const isDirty = () => state.rev !== state.savedRev;
 const mobileMQ = matchMedia('(max-width: 720px)');
@@ -572,6 +573,7 @@ function filteredCards() {
 // ---------------------------------------------------------------- sort
 const gradeNum = v => { const n = parseFloat(normGrade(v)); return isNaN(n) ? null : n; };
 const SORTS = {
+  recv: ['收件日期（代送 / PSA）', c => c.dates.agent_recv || c.dates.arrived || null],
   player: ['球員', c => cardName(c).toLowerCase()],
   year: ['年份', c => num(c.year) || null],
   set: ['系列', c => (c.set || '').toLowerCase() || null],
@@ -606,7 +608,7 @@ function sortCards(list) {
   }).map(([c]) => c);
 }
 function setSort(key, dir) {
-  state.sort = key ? { key, dir: dir || 'asc' } : { key: '', dir: 'asc' };
+  state.sort = key === undefined ? { ...DEFAULT_SORT } : { key, dir: dir || 'asc' };
   localStorage.setItem(LS.sort, JSON.stringify(state.sort));
   render();
 }
@@ -615,10 +617,10 @@ function cycleSort(key) {
   const s = state.sort;
   if (s.key !== key) setSort(key, 'asc');
   else if (s.dir === 'asc') setSort(key, 'desc');
-  else setSort('');
+  else setSort(); // 第三次回到預設排序
 }
 function sortTh(key, label, cls = '') {
-  const on = state.sort.key === key;
+  const on = state.sort.key === key || (state.sort.key === 'recv' && (key === 'd:agent_recv' || key === 'd:arrived'));
   return `<th class="sortable${on ? ' sorted' : ''}${cls ? ' ' + cls : ''}" data-act="sort" data-sort="${esc(key)}" title="點一下排序">${label}<span class="sort-ind">${on ? (state.sort.dir === 'asc' ? '▲' : '▼') : ''}</span></th>`;
 }
 
@@ -699,7 +701,7 @@ function renderFilterMenu(shown) {
   const stageOpts = stages().map(s => [s.id, s.name]);
   const sortKeys = [...Object.keys(SORTS), ...stages().map(s => 'd:' + s.id)];
   const active = MORE_FILTERS.filter(k => f[k]).length;
-  $('#filterMenu > summary').innerHTML = `篩選 / 排序${active ? ` <span class="count-badge">${active}</span>` : ''}${state.sort.key ? ' <span class="sort-ind">⇅</span>' : ''} ▾`;
+  $('#filterMenu > summary').innerHTML = `篩選 / 排序${active ? ` <span class="count-badge">${active}</span>` : ''}${state.sort.key !== DEFAULT_SORT.key || state.sort.dir !== DEFAULT_SORT.dir ? ' <span class="sort-ind">⇅</span>' : ''} ▾`;
   const pop = $('#filterPop');
   pop.innerHTML = `
     <div class="fgrid">
@@ -711,12 +713,12 @@ function renderFilterMenu(shown) {
       <label>照片<select data-f="photo"><option value="">全部</option><option value="yes"${sel('yes', f.photo)}>有照片</option><option value="no"${sel('no', f.photo)}>沒有照片</option></select></label>
     </div>
     <div class="fsort">
-      <label>排序<select data-sortkey><option value="">預設（新增順序）</option>${sortKeys.map(k => `<option value="${esc(k)}"${sel(k, state.sort.key)}>${esc(sortLabel(k))}${k.startsWith('d:') ? ' 的日期' : ''}</option>`).join('')}</select></label>
+      <label>排序<select data-sortkey><option value=""${sel('', state.sort.key)}>新增順序</option>${sortKeys.map(k => `<option value="${esc(k)}"${sel(k, state.sort.key)}>${esc(sortLabel(k))}${k.startsWith('d:') ? ' 的日期' : ''}</option>`).join('')}</select></label>
       <button type="button" data-sortdir${state.sort.key ? '' : ' disabled'}>${state.sort.dir === 'desc' ? '▼ 大到小 / 新到舊' : '▲ 小到大 / 舊到新'}</button>
     </div>
     <p class="muted small">表格的欄位標題也可以直接點來排序。沒有值的卡片永遠排在最後。</p>
     <div class="ffoot"><span class="muted">顯示 <b>${shown}</b> / ${d.cards.length} 張</span>
-      <button type="button" data-clearall>清除全部篩選與排序</button></div>`;
+      <button type="button" data-clearall>清除篩選、恢復預設排序</button></div>`;
 }
 
 function noMatch() {
@@ -775,16 +777,20 @@ function thumb(c, cls = 'thumb') {
 
 // --- table (desktop)
 // PSA 內部的階段（PSA 收件 ~ PSA 寄回）欄位比較窄
-function isCompact(i) {
-  const st = stages(), a = st.findIndex(s => s.id === 'arrived'), b = st.findIndex(s => s.id === 'psa_shipped');
-  return a >= 0 && b >= a && i >= a && i <= b;
+// 日期欄的樣式：compact = PSA 中間階段的窄欄；noicon = 不顯示日曆圖示（點格子打開日曆）
+const NOICON_STAGES = ['agent_recv', 'arrived', 'agent_back', 'received'];
+function dateColClass(i) {
+  const st = stages();
+  if (NOICON_STAGES.includes(st[i].id)) return ' noicon';
+  const a = st.findIndex(s => s.id === 'arrived'), b = st.findIndex(s => s.id === 'psa_shipped');
+  return a >= 0 && b >= a && i > a && i <= b ? ' compact' : '';
 }
 function renderTable(cards) {
   if (!cards.length) return noMatch();
   const st = stages();
   let h = `<div class="table-wrap"><table class="grid"><thead><tr>
     ${sortTh('player', '卡片', 'sticky-col')}<th>限量</th><th>簽名</th>${sortTh('batch', '批次 / 代送')}${sortTh('plan', '送鑑定方案')}
-    ${st.map((s, i) => sortTh('d:' + s.id, esc(s.name), 'date-col' + (isCompact(i) ? ' compact' : ''))).join('')}
+    ${st.map((s, i) => sortTh('d:' + s.id, esc(s.name), 'date-col' + dateColClass(i))).join('')}
     ${sortTh('total', '天數')}${sortTh('grade', '卡片分數')}${sortTh('autoGrade', '簽名分數')}${sortTh('cert', 'PSA 編號')}${sortTh('fee', '鑑定費')}</tr></thead><tbody>`;
   for (const c of cards) h += tableRow(c);
   return h + '</tbody></table></div>';
@@ -801,7 +807,7 @@ function tableRow(c) {
     <td>${s?.service ? `<span class="badge plan">${esc(s.service)}</span>` : ''}</td>
     ${stages().map((sg, i) => {
       const v = c.dates[sg.id] || '';
-      return `<td class="date-col${i === p.lastIdx ? ' current' : ''}${isCompact(i) ? ' compact' : ''}"><input type="date" class="${v ? '' : 'empty'}" data-act="date" data-id="${esc(c.id)}" data-stage="${esc(sg.id)}" value="${esc(v)}" title="${esc(sg.name)}"></td>`;
+      return `<td class="date-col${i === p.lastIdx ? ' current' : ''}${dateColClass(i)}"><input type="date" class="${v ? '' : 'empty'}" data-act="date" data-id="${esc(c.id)}" data-stage="${esc(sg.id)}" value="${esc(v)}" title="${esc(sg.name)}"></td>`;
     }).join('')}
     <td class="num c-days">${daysCell(p)}</td>
     <td>${gradeTag(c.grade, 'card', true)}</td>
@@ -1770,7 +1776,7 @@ fpop.addEventListener('change', e => {
 });
 fpop.addEventListener('click', e => {
   if (e.target.closest('[data-sortdir]')) setSort(state.sort.key, state.sort.dir === 'asc' ? 'desc' : 'asc');
-  else if (e.target.closest('[data-clearall]')) { state.filters = { ...EMPTY_FILTERS }; saveFilters(); setSort(''); }
+  else if (e.target.closest('[data-clearall]')) { state.filters = { ...EMPTY_FILTERS }; saveFilters(); setSort(); }
 });
 
 const main = $('#main');
@@ -1778,7 +1784,7 @@ main.addEventListener('click', e => {
   const t = e.target.closest('[data-act]');
   if (!t) return;
   if (t.dataset.act === 'date') { // 窄欄位沒有日曆圖示，點格子就打開日曆
-    if (t.closest('td.compact')) { try { t.showPicker(); } catch { /* 舊瀏覽器 */ } }
+    if (t.closest('td.compact, td.noicon')) { try { t.showPicker(); } catch { /* 舊瀏覽器 */ } }
     return;
   }
   switch (t.dataset.act) {

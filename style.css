@@ -176,6 +176,10 @@ table.grid th.compact { white-space: normal; max-width: 84px; line-height: 1.2; 
 table.grid td.compact { padding: 3px 2px; }
 table.grid td.compact input[type=date] { width: 84px; font-size: 12px; padding: 3px 2px; cursor: pointer; }
 table.grid td.compact input[type=date]::-webkit-calendar-picker-indicator { display: none; }
+/* 代送收件、PSA 收件、代送收回、收到：不顯示日曆圖示，寬度一樣 */
+table.grid td.noicon { padding: 3px 4px; }
+table.grid td.noicon input[type=date] { width: 100px; cursor: pointer; }
+table.grid td.noicon input[type=date]::-webkit-calendar-picker-indicator { display: none; }
 table.grid thead .sticky-col { z-index: 3; }
 table.grid tr.st-done td { background: color-mix(in srgb, var(--ok-soft) 45%, var(--panel)); }
 table.grid tr:hover td { background: color-mix(in srgb, var(--bg) 70%, var(--panel)); }
