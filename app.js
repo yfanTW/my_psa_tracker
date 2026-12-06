@@ -888,6 +888,38 @@ function gradeSort(a, b) {
   if (!isNaN(nb)) return 1;
   return a.localeCompare(b);
 }
+// 甜甜圈圖：entries = [[名稱, 張數], ...]。超過 6 塊時，最小的併成「其他」；只有一塊就不畫
+function donutChart(label, entries, { keepOrder = false } = {}) {
+  let list = entries.filter(e => e[1] > 0);
+  if (!keepOrder) list.sort((a, b) => b[1] - a[1]);
+  if (list.length > 6) { const rest = list.slice(5); list = [...list.slice(0, 5), ['其他', sum(rest.map(e => e[1]))]]; }
+  if (list.length < 2) return null;
+  const total = sum(list.map(e => e[1]));
+  // 最大餘數法，讓百分比加起來剛好 100%
+  const raw = list.map(e => e[1] / total * 100), pcts = raw.map(Math.floor);
+  raw.map((v, i) => [v - pcts[i], i]).sort((x, y) => y[0] - x[0]).slice(0, 100 - sum(pcts)).forEach(([, i]) => pcts[i]++);
+  const pctOf = new Map(list.map((e, i) => [e[0], pcts[i]])), pct = (n, name) => pctOf.get(name);
+  const R = 70, r = 44, C = 75;
+  const pt = (a, rad) => `${(C + rad * Math.sin(a)).toFixed(2)} ${(C - rad * Math.cos(a)).toFixed(2)}`;
+  let a0 = 0;
+  const paths = list.map(([name, n], i) => {
+    const a1 = a0 + (n / total) * Math.PI * 2, big = a1 - a0 > Math.PI ? 1 : 0;
+    const d = n === total ? '' : `M${pt(a0, R)} A${R} ${R} 0 ${big} 1 ${pt(a1, R)} L${pt(a1, r)} A${r} ${r} 0 ${big} 0 ${pt(a0, r)}Z`;
+    a0 = a1;
+    return `<path d="${d}" fill="var(--cat-${i + 1})" data-tip="${esc(`${name}：${n} 張（${pct(n, name)}%）`)}"></path>`;
+  }).join('');
+  return `<div class="donut">
+      <svg viewBox="0 0 150 150" role="img" aria-label="${esc(label)}圓餅圖">${paths}
+        <text x="75" y="76" text-anchor="middle" class="c-total">${total}</text><text x="75" y="93" text-anchor="middle" class="c-unit">張</text></svg>
+      <ul class="legend">${list.map(([name, n], i) => `<li data-tip="${esc(`${name}：${n} 張（${pct(n, name)}%）`)}"><i class="sw" style="background:var(--cat-${i + 1})"></i><span>${esc(name)}</span><span class="n">${n}</span><span class="pc">${pct(n, name)}%</span></li>`).join('')}</ul>
+    </div>
+    <details class="tbl-toggle"><summary>以表格顯示</summary>
+      <table class="list"><thead><tr><th>${esc(label)}</th><th>張數</th><th>比例</th></tr></thead><tbody>
+      ${list.map(([name, n]) => `<tr><td>${esc(name)}</td><td>${n}</td><td>${pct(n, name)}%</td></tr>`).join('')}
+      </tbody></table></details>`;
+}
+const countBy = (cards, fn) => { const m = new Map(); cards.forEach(c => { const k = fn(c); m.set(k, (m.get(k) || 0) + 1); }); return [...m.entries()]; };
+
 function renderStatsView(cards) {
   if (!cards.length) return noMatch();
   const filtered = cards.length !== state.data.cards.length;
@@ -922,6 +954,21 @@ function renderStatsView(cards) {
   };
   const cardChart = gradeChart('grade', '卡片分數') || '<p class="muted">還沒有卡片出分。在卡片裡填「卡片分數」後就會出現。</p>';
   const autoChart = gradeChart('autoGrade', '簽名分數');
+
+  // 圓餅圖
+  const STATUS_NAMES = { notstarted: '尚未開始', active: '進行中', done: '已完成' };
+  const statusCounts = countBy(cards, c => cardProgress(c).status);
+  const pies = [
+    ['卡片分數佔比', donutChart('卡片分數', (() => { // 10、9、8 各一塊，其他併一起
+      const e = countBy(graded, c => { const n = parseFloat(gradeCore(c.grade)); return n >= 8 && Number.isInteger(n) ? 'PSA ' + n : '其他'; });
+      const order = ['PSA 10', 'PSA 9', 'PSA 8', '其他'];
+      return e.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+    })(), { keepOrder: true })],
+    ['進度狀態', donutChart('進度狀態', ['notstarted', 'active', 'done'].map(k => [STATUS_NAMES[k], statusCounts.find(e => e[0] === k)?.[1] || 0]), { keepOrder: true })],
+    ['送鑑定方案', donutChart('送鑑定方案', countBy(cards, c => subOf(c)?.service || '（沒填方案）'))],
+    ['代送', donutChart('代送', countBy(cards, c => subOf(c)?.agent || (isEbay(subOf(c) || {}) ? 'eBay 直送' : '直送 / 未指定')))],
+  ].filter(([, html]) => html);
+  const pieRow = pies.length ? `<div class="pie-row">${pies.map(([t, html]) => `<section class="panel"><h3>${t}</h3>${html}</section>`).join('')}</div>` : '';
 
   // 依批次的費用
   const groups = new Map();
@@ -982,6 +1029,7 @@ function renderStatsView(cards) {
       <section class="panel"><h3>卡片分數分布</h3>${cardChart}</section>
       ${autoChart ? `<section class="panel"><h3>簽名分數分布 <span class="muted small">（${cards.filter(c => normGrade(c.autoGrade)).length} 張簽名卡）</span></h3>${autoChart}</section>` : ''}
     </div>
+    ${pieRow}
     <section class="panel"><h3>${showTotal ? '費用（依批次）' : '鑑定費（依批次）'}</h3>
       <p class="muted small">${costNote}</p>${costTable}</section>
     <section class="panel"><h3>代送比較</h3>${agentTable}</section>

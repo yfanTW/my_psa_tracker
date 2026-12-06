@@ -6,6 +6,8 @@
   --line: #e2e5ea;
   --accent: #c8102e;        /* PSA 紅：品牌與主要按鈕 */
   --series: #3d6fd6;        /* 圖表資料色（單一系列） */
+  /* 圓餅圖的分類色（固定順序，不循環） */
+  --cat-1: #257de0; --cat-2: #f47230; --cat-3: #00b894; --cat-4: #f2a600; --cat-5: #ee7fac; --cat-6: #6a4ce2;
   --ok: #1a7f4b;
   --ok-soft: #e3f5ea;
   --warn-soft: #fff6dc;
@@ -20,6 +22,7 @@
   --bg: #14161b; --panel: #1d2027; --text: #e7e9ee; --muted: #9aa1b1; --line: #2e323c;
   --accent: #ff4d63; --series: #7ea3f2; --ok: #4fd18b; --ok-soft: #173326;
   --warn-soft: #3a321a; --gold: #ffc94d; --gold-soft: #3a311a;
+  --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05; --cat-5: #e24d8b; --cat-6: #9887ef;
   --shadow: 0 1px 2px rgba(0,0,0,.4);
   color-scheme: dark;
 }
@@ -28,6 +31,7 @@
     --bg: #14161b; --panel: #1d2027; --text: #e7e9ee; --muted: #9aa1b1; --line: #2e323c;
     --accent: #ff4d63; --series: #7ea3f2; --ok: #4fd18b; --ok-soft: #173326;
     --warn-soft: #3a321a; --gold: #ffc94d; --gold-soft: #3a311a;
+    --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05; --cat-5: #e24d8b; --cat-6: #9887ef;
     --shadow: 0 1px 2px rgba(0,0,0,.4);
     color-scheme: dark;
   }
@@ -143,6 +147,19 @@ main { padding: 0 16px 40px; padding-bottom: max(40px, env(safe-area-inset-botto
 .gtag.auto b { color: var(--gold); }
 .gtag.stack { flex-direction: column; align-items: center; gap: 0; margin: 0; }
 .gtag.stack b { font-size: 18px; }
+/* 圓餅圖（甜甜圈） */
+.pie-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.donut { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.donut svg { width: 150px; height: 150px; flex: none; }
+.donut path { stroke: var(--panel); stroke-width: 2; stroke-linejoin: round; cursor: default; }
+.donut path:hover { filter: brightness(1.1); }
+.donut .c-total { font-size: 22px; font-weight: 600; fill: var(--text); }
+.donut .c-unit { font-size: 11px; fill: var(--muted); }
+.legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; font-size: 13px; min-width: 120px; flex: 1; }
+.legend li { display: grid; grid-template-columns: 10px 1fr auto auto; gap: 8px; align-items: center; }
+.legend .sw { width: 10px; height: 10px; border-radius: 2px; }
+.legend .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.legend .pc { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
 .chart-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
 .badge.done { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
 
