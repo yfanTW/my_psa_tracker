@@ -114,6 +114,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .filter-pop select { width: 100%; min-width: 0; }
 .filter-pop .fsort { display: flex; gap: 8px; align-items: flex-end; border-top: 1px solid var(--line); padding-top: 10px; }
 .filter-pop .fsort label { flex: 1; }
+.filter-pop .fsort.second { border-top: 0; padding-top: 0; }
 .filter-pop .fsort button, .filter-pop .ffoot button { border: 1px solid var(--line); padding: 6px 10px; white-space: nowrap; }
 .filter-pop .ffoot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .filter-pop p { margin: 0; }

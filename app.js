@@ -24,9 +24,10 @@ function b64decode(b64) {
 }
 
 // ---------------------------------------------------------------- constants & state
-const LS = { settings: 'psa.settings', local: 'psa.localData', view: 'psa.view', filters: 'psa.filters', sort: 'psa.sort.v2', psaToken: 'psa.psaApiToken' };
+const LS = { settings: 'psa.settings', local: 'psa.localData', view: 'psa.view', filters: 'psa.filters', sort: 'psa.sort.v2', sort2: 'psa.sort2', psaToken: 'psa.psaApiToken' };
 const EMPTY_FILTERS = { q: '', status: '', sub: '', agent: '', plan: '', auto: '', grade: '', year: '', stage: '', photo: '' };
 const DEFAULT_SORT = { key: 'recv', dir: 'asc' }; // 預設依收件日期（代送收件，沒有就用 PSA 收件）
+const DEFAULT_SORT2 = { key: 'cert', dir: 'asc' }; // 第二排序：第一排序一樣時，再依 PSA 編號小到大
 const MORE_FILTERS = ['plan', 'auto', 'grade', 'year', 'stage', 'photo']; // 收在「篩選 / 排序」選單裡的
 
 const DEFAULT_STAGES = [
@@ -65,6 +66,7 @@ const state = {
   view: localStorage.getItem(LS.view) || 'table',
   filters: Object.assign({ ...EMPTY_FILTERS }, readJSON(LS.filters) || {}),
   sort: Object.assign({ ...DEFAULT_SORT }, readJSON(LS.sort) || {}),
+  sort2: Object.assign({ ...DEFAULT_SORT2 }, readJSON(LS.sort2) || {}),
 };
 const isDirty = () => state.rev !== state.savedRev;
 const mobileMQ = matchMedia('(max-width: 720px)');
@@ -596,20 +598,28 @@ function sortLabel(key) {
   if (key.startsWith('d:')) return stages().find(s => s.id === key.slice(2))?.name || '日期';
   return SORTS[key]?.[0] || '';
 }
+const isBlank = v => v == null || v === '';
+function cmpVal(a, b, m) {
+  if (isBlank(a)) return isBlank(b) ? 0 : 1; // 空的永遠排最後
+  if (isBlank(b)) return -1;
+  return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'zh-Hant', { numeric: true })) * m;
+}
+// 第一排序 → 第二排序 → 原本順序
 function sortCards(list) {
-  const { key, dir } = state.sort;
-  const get = key && sortGetter(key);
-  if (!get) return list;
-  const m = dir === 'desc' ? -1 : 1;
-  return list.map(c => [c, get(c)]).sort(([, a], [, b]) => {
-    if (a == null || a === '') return b == null || b === '' ? 0 : 1; // 空的永遠排最後
-    if (b == null || b === '') return -1;
-    return (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'zh-Hant', { numeric: true })) * m;
+  const levels = [state.sort, state.sort2]
+    .filter(s => s.key && sortGetter(s.key))
+    .filter((s, i, arr) => arr.findIndex(x => x.key === s.key) === i) // 兩個選一樣的就只算一次
+    .map(s => [sortGetter(s.key), s.dir === 'desc' ? -1 : 1]);
+  if (!levels.length) return list;
+  return list.map(c => [c, levels.map(([get]) => get(c))]).sort(([, a], [, b]) => {
+    for (let i = 0; i < levels.length; i++) { const r = cmpVal(a[i], b[i], levels[i][1]); if (r) return r; }
+    return 0;
   }).map(([c]) => c);
 }
-function setSort(key, dir) {
-  state.sort = key === undefined ? { ...DEFAULT_SORT } : { key, dir: dir || 'asc' };
-  localStorage.setItem(LS.sort, JSON.stringify(state.sort));
+function setSort(key, dir, level = 1) {
+  const [prop, def, ls] = level === 2 ? ['sort2', DEFAULT_SORT2, LS.sort2] : ['sort', DEFAULT_SORT, LS.sort];
+  state[prop] = key === undefined ? { ...def } : { key, dir: dir || 'asc' };
+  localStorage.setItem(ls, JSON.stringify(state[prop]));
   render();
 }
 // 點表頭：小到大 → 大到小 → 取消
@@ -701,7 +711,7 @@ function renderFilterMenu(shown) {
   const stageOpts = stages().map(s => [s.id, s.name]);
   const sortKeys = [...Object.keys(SORTS), ...stages().map(s => 'd:' + s.id)];
   const active = MORE_FILTERS.filter(k => f[k]).length;
-  $('#filterMenu > summary').innerHTML = `篩選 / 排序${active ? ` <span class="count-badge">${active}</span>` : ''}${state.sort.key !== DEFAULT_SORT.key || state.sort.dir !== DEFAULT_SORT.dir ? ' <span class="sort-ind">⇅</span>' : ''} ▾`;
+  $('#filterMenu > summary').innerHTML = `篩選 / 排序${active ? ` <span class="count-badge">${active}</span>` : ''}${state.sort.key !== DEFAULT_SORT.key || state.sort.dir !== DEFAULT_SORT.dir || state.sort2.key !== DEFAULT_SORT2.key || state.sort2.dir !== DEFAULT_SORT2.dir ? ' <span class="sort-ind">⇅</span>' : ''} ▾`;
   const pop = $('#filterPop');
   pop.innerHTML = `
     <div class="fgrid">
@@ -712,11 +722,11 @@ function renderFilterMenu(shown) {
       <label>目前階段<select data-f="stage"><option value="">全部</option><option value="__none"${sel('__none', f.stage)}>尚未開始</option>${opts('stage', stageOpts)}</select></label>
       <label>照片<select data-f="photo"><option value="">全部</option><option value="yes"${sel('yes', f.photo)}>有照片</option><option value="no"${sel('no', f.photo)}>沒有照片</option></select></label>
     </div>
-    <div class="fsort">
-      <label>排序<select data-sortkey><option value=""${sel('', state.sort.key)}>新增順序</option>${sortKeys.map(k => `<option value="${esc(k)}"${sel(k, state.sort.key)}>${esc(sortLabel(k))}${k.startsWith('d:') ? ' 的日期' : ''}</option>`).join('')}</select></label>
-      <button type="button" data-sortdir${state.sort.key ? '' : ' disabled'}>${state.sort.dir === 'desc' ? '▼ 大到小 / 新到舊' : '▲ 小到大 / 舊到新'}</button>
-    </div>
-    <p class="muted small">表格的欄位標題也可以直接點來排序。沒有值的卡片永遠排在最後。</p>
+    ${[[1, '排序', state.sort, '新增順序'], [2, '第二排序', state.sort2, '不使用']].map(([lv, title, so, none]) => `<div class="fsort${lv === 2 ? ' second' : ''}">
+      <label>${title}<select data-sortkey="${lv}"><option value=""${sel('', so.key)}>${none}</option>${sortKeys.map(k => `<option value="${esc(k)}"${sel(k, so.key)}>${esc(sortLabel(k))}${k.startsWith('d:') ? ' 的日期' : ''}</option>`).join('')}</select></label>
+      <button type="button" data-sortdir="${lv}"${so.key ? '' : ' disabled'}>${so.dir === 'desc' ? '▼ 大到小 / 新到舊' : '▲ 小到大 / 舊到新'}</button>
+    </div>`).join('')}
+    <p class="muted small">第一排序一樣時，再用第二排序比。表格的欄位標題可以直接點來改第一排序。沒有值的卡片永遠排在最後。</p>
     <div class="ffoot"><span class="muted">顯示 <b>${shown}</b> / ${d.cards.length} 張</span>
       <button type="button" data-clearall>清除篩選、恢復預設排序</button></div>`;
 }
@@ -1828,11 +1838,12 @@ const fpop = $('#filterPop');
 fpop.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.f) { state.filters[t.dataset.f] = t.value; saveFilters(); render(); }
-  else if ('sortkey' in t.dataset) setSort(t.value, state.sort.dir);
+  else if ('sortkey' in t.dataset) { const lv = +t.dataset.sortkey || 1; setSort(t.value, (lv === 2 ? state.sort2 : state.sort).dir, lv); }
 });
 fpop.addEventListener('click', e => {
-  if (e.target.closest('[data-sortdir]')) setSort(state.sort.key, state.sort.dir === 'asc' ? 'desc' : 'asc');
-  else if (e.target.closest('[data-clearall]')) { state.filters = { ...EMPTY_FILTERS }; saveFilters(); setSort(); }
+  const sd = e.target.closest('[data-sortdir]');
+  if (sd) { const lv = +sd.dataset.sortdir || 1, so = lv === 2 ? state.sort2 : state.sort; setSort(so.key, so.dir === 'asc' ? 'desc' : 'asc', lv); }
+  else if (e.target.closest('[data-clearall]')) { state.filters = { ...EMPTY_FILTERS }; saveFilters(); setSort(undefined, undefined, 2); setSort(); }
 });
 
 const main = $('#main');
