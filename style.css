@@ -135,6 +135,14 @@ main { padding: 0 16px 40px; padding-bottom: max(40px, env(safe-area-inset-botto
 .badge.grade { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
 .badge.plan { background: color-mix(in srgb, var(--series) 14%, var(--panel)); border-color: transparent; }
 .badge.grade-auto { background: var(--gold); border-color: transparent; color: var(--panel); font-weight: 600; }
+/* 分數 + 等級名稱 */
+.gtag { display: inline-flex; align-items: baseline; gap: 4px; margin-right: 8px; white-space: nowrap; line-height: 1.2; }
+.gtag b { font-size: 15px; font-weight: 600; color: var(--text); }
+.gtag small { font-size: 10px; letter-spacing: .3px; color: var(--muted); font-weight: 500; }
+.gtag.ten b { color: var(--accent); }
+.gtag.auto b { color: var(--gold); }
+.gtag.stack { flex-direction: column; align-items: center; gap: 0; margin: 0; }
+.gtag.stack b { font-size: 18px; }
 .chart-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
 .badge.done { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
 

@@ -742,11 +742,30 @@ async function copyText(text) {
     ta.remove(); return ok;
   }
 }
-function badges(c, gradePrefix = '') {
+// PSA 的等級名稱
+const GRADE_NAMES = { 10: 'GEM MT', 9: 'MINT', 8: 'NM-MT', 7: 'NM', 6: 'EX-MT', 5: 'EX', 4: 'VG-EX', 3: 'VG', 2: 'GOOD', 1.5: 'FR', 1: 'PR' };
+// 「GEM MT 10」這種寫法只取數字
+const gradeCore = g => { const n = normGrade(g), m = n.match(/(\d+(?:\.5)?)$/) || n.match(/^(\d+(?:\.5)?)/); return m ? m[1] : n; };
+function gradeName(g) {
+  const n = gradeCore(g);
+  if (/^(A|AUTH|AUTHENTIC)$/.test(n)) return 'AUTHENTIC';
+  const v = parseFloat(n);
+  if (isNaN(v)) return '';
+  if (GRADE_NAMES[v]) return GRADE_NAMES[v];
+  return GRADE_NAMES[Math.floor(v)] ? GRADE_NAMES[Math.floor(v)] + '+' : ''; // 半級，例如 8.5 = NM-MT+
+}
+// 分數 + 等級名稱。stack = 上下排（表格），否則排成一行（看板、手機）
+function gradeTag(g, kind = 'card', stack = false) {
+  if (!g) return '';
+  const n = gradeCore(g), isNum = !isNaN(parseFloat(n));
+  const label = kind === 'auto' ? 'AUTO' : gradeName(g);
+  const cls = `gtag${stack ? ' stack' : ''}${kind === 'auto' ? ' auto' : parseFloat(n) === 10 ? ' ten' : ''}`;
+  return `<span class="${cls}" title="${kind === 'auto' ? '簽名分數' : '卡片分數'}"><b>${esc(isNum || kind === 'auto' ? n : label === 'AUTHENTIC' ? 'A' : g)}</b>${label && label !== n ? `<small>${esc(label)}</small>` : ''}</span>`;
+}
+function badges(c) {
   return (c.limited ? `<span class="badge">${esc(c.limited)}</span>` : '') +
     (c.auto ? '<span class="badge auto">簽名</span>' : '') +
-    (c.grade ? `<span class="badge grade">${gradePrefix}${esc(c.grade)}</span>` : '') +
-    (c.autoGrade ? `<span class="badge grade-auto">簽名 ${esc(c.autoGrade)}</span>` : '');
+    gradeTag(c.grade) + gradeTag(c.autoGrade, 'auto');
 }
 function thumb(c, cls = 'thumb') {
   const v = viewSet(c);
@@ -785,8 +804,8 @@ function tableRow(c) {
       return `<td class="date-col${i === p.lastIdx ? ' current' : ''}${isCompact(i) ? ' compact' : ''}"><input type="date" class="${v ? '' : 'empty'}" data-act="date" data-id="${esc(c.id)}" data-stage="${esc(sg.id)}" value="${esc(v)}" title="${esc(sg.name)}"></td>`;
     }).join('')}
     <td class="num c-days">${daysCell(p)}</td>
-    <td>${c.grade ? `<span class="badge grade">${esc(c.grade)}</span>` : ''}</td>
-    <td>${c.autoGrade ? `<span class="badge grade-auto">${esc(c.autoGrade)}</span>` : ''}</td>
+    <td>${gradeTag(c.grade, 'card', true)}</td>
+    <td>${gradeTag(c.autoGrade, 'auto', true)}</td>
     <td class="nowrap">${certCell(c.certNo)}</td>
     <td class="num">${num(c.gradingFee) ? money(num(c.gradingFee)) : ''}</td>
   </tr>`;
@@ -817,7 +836,7 @@ function renderMobileList(cards) {
       <div class="mbody">
         <div class="t-title">${esc(cardName(c))}</div>
         <div class="sub">${esc(cardSub(c))}</div>
-        <div class="badges">${badges(c, 'PSA ')}</div>
+        <div class="badges">${badges(c)}</div>
         ${c.certNo ? `<div class="mcert">${certCell(c.certNo)}</div>` : ''}
         <div class="mstage"><b>${esc(p.stageName)}</b>${cur ? ` · ${esc(cur.slice(5).replace('-', '/'))}` : ''}${p.total != null ? ` · 共 ${p.total} 天` : ''}</div>
         <div class="dots" aria-hidden="true">${st.map((x, i) => `<i class="${c.dates[x.id] ? 'on' : ''}${i === p.lastIdx ? ' cur' : ''}"></i>`).join('')}</div>
@@ -848,7 +867,7 @@ function cardTile(c) {
     ${thumb(c, 'tthumb')}
     <div class="t-title">${esc(cardName(c))}</div>
     <div class="sub">${esc(cardSub(c))}</div>
-    <div class="badges">${badges(c, 'PSA ')}</div>
+    <div class="badges">${badges(c)}</div>
     ${c.certNo ? `<div class="tcert">${certCell(c.certNo)}</div>` : ''}
     <div class="t-foot"><span>${s ? esc(subLabel(s)) : ''}</span>
       <span>${cur ? esc(cur.slice(5).replace('-', '/')) : ''}${p.sinceLast != null ? ` · <span class="${stale ? 'stale' : ''}">${p.sinceLast} 天</span>` : ''}</span></div>
