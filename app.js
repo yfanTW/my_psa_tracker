@@ -225,13 +225,45 @@ function photoImg(p, extra = '') {
 }
 
 const lightbox = $('#lightbox');
-function openLightbox(p, caption) {
-  const img = $('#lbImg');
-  img.removeAttribute('src');
+// items: [{ p: 照片, cap: 說明 }]，可以同時放正面和背面
+function openLightbox(items, caption) {
+  const box = $('#lbImgs');
+  box.className = items.length > 1 ? 'two' : '';
+  box.innerHTML = items.map((it, i) => `<figure><img data-i="${i}" alt="${esc(it.cap || '')}"><figcaption>${esc(it.cap || '')}</figcaption></figure>`).join('');
+  items.forEach((it, i) => {
+    const img = $(`img[data-i="${i}"]`, box);
+    if (it.p.path) loadPhoto(it.p.path).then(u => { img.src = u; }).catch(e => toast(e.message, 'err'));
+    else { img.referrerPolicy = 'no-referrer'; img.src = it.p.url; }
+  });
   $('#lbCap').textContent = caption || '';
-  if (p.path) loadPhoto(p.path).then(u => { img.src = u; }).catch(e => toast(e.message, 'err'));
-  else img.src = p.url;
+  hidePreview();
   lightbox.showModal();
+}
+// 點卡片縮圖時要顯示的照片：優先評級卡正反面，沒有的話用一般卡片照片，都沒有就是 null
+function viewSet(c) {
+  const ps = c.photos || [];
+  const usable = p => p && (!p.path || isGithub());
+  const pick = kinds => kinds.map(k => ps.find(p => p.kind === k)).find(usable) || null;
+  const pair = (label, front, back) => (front || back
+    ? { label, items: [front && { p: front, cap: `${label}正面` }, back && { p: back, cap: `${label}背面` }].filter(Boolean) }
+    : null);
+  return pair('評級卡', pick(['psa_front', 'slab_front', 'slab']), pick(['psa_back', 'slab_back'])) ||
+    pair('卡片', pick(['card_front', 'card']), pick(['card_back']));
+}
+function openViewer(c) {
+  const v = viewSet(c);
+  if (v) openLightbox(v.items, cardName(c));
+}
+
+// 滑鼠移到縮圖上：顯示放大預覽
+const preview = $('#hoverPreview');
+function hidePreview() { preview.hidden = true; }
+function placePreview(e) {
+  const w = preview.offsetWidth, h = preview.offsetHeight;
+  let x = e.clientX + 16, y = e.clientY - h / 2;
+  if (x + w > innerWidth - 8) x = e.clientX - w - 16;
+  y = Math.max(8, Math.min(y, innerHeight - h - 8));
+  preview.style.left = x + 'px'; preview.style.top = y + 'px';
 }
 
 // ---------------------------------------------------------------- PSA 官方 API（抓卡片資料與圖片）
@@ -596,9 +628,9 @@ function badges(c, gradePrefix = '') {
     (c.autoGrade ? `<span class="badge grade-auto">簽名 ${esc(c.autoGrade)}</span>` : '');
 }
 function thumb(c, cls = 'thumb') {
-  const p = coverPhoto(c);
-  if (!p || (p.path && !isGithub())) return '';
-  return photoImg(p, `class="${cls}" alt=""`);
+  const v = viewSet(c);
+  if (!v) return '';
+  return photoImg(v.items[0].p, `class="${cls} zoomable" alt="" draggable="false" data-act="viewPhotos" data-id="${esc(c.id)}" title="點一下看${v.label}${v.items.length > 1 ? '正反面' : ''}"`);
 }
 
 // --- table (desktop)
@@ -961,7 +993,7 @@ function openCard(id, template) {
 
   root.onclick = async e => {
     const img = e.target.closest('img[data-view]');
-    if (img) { const p = photos[+img.dataset.view]; openLightbox(p, `${cardName(c)} · ${PHOTO_KINDS[p.kind] || ''}`); return; }
+    if (img) { const p = photos[+img.dataset.view]; openLightbox([{ p, cap: PHOTO_KINDS[p.kind] || '' }], cardName(c)); return; }
     const t = e.target.closest('button');
     if (!t) return;
     if (t.dataset.today) { $(`input[data-stage="${CSS.escape(t.dataset.today)}"]`, root).value = todayStr(); return; }
@@ -1596,6 +1628,7 @@ main.addEventListener('click', e => {
     case 'sample': loadSample(); break;
     case 'copyCert': copyText(t.dataset.cert).then(ok => toast(ok ? `已複製 PSA 編號 ${t.dataset.cert}` : '複製失敗，請手動選取', ok ? '' : 'err')); break;
     case 'extlink': break; // 讓連結自己開新分頁，不要觸發「編輯卡片」
+    case 'viewPhotos': { const c = findCard(t.dataset.id); if (c) openViewer(c); break; }
     case 'clearFilters': state.filters = { q: '', status: '', sub: '', agent: '' }; saveFilters(); render(); break;
   }
 });
@@ -1653,7 +1686,17 @@ main.addEventListener('mousemove', e => {
   tip.style.left = x + 'px';
   tip.style.top = (e.clientY - tip.offsetHeight - 10) + 'px';
 });
-main.addEventListener('mouseleave', () => { tip.hidden = true; });
+main.addEventListener('mouseleave', () => { tip.hidden = true; hidePreview(); });
+main.addEventListener('mouseover', e => {
+  const img = e.target.closest('img.zoomable');
+  if (!img || !img.src || matchMedia('(hover: none)').matches) return;
+  $('img', preview).src = img.src;
+  preview.hidden = false;
+  placePreview(e);
+});
+main.addEventListener('mousemove', e => { if (!preview.hidden) placePreview(e); });
+main.addEventListener('mouseout', e => { if (e.target.closest('img.zoomable')) hidePreview(); });
+main.addEventListener('dragstart', hidePreview);
 
 mobileMQ.addEventListener('change', () => { if (state.view === 'table') render(); });
 

@@ -295,9 +295,21 @@ table.list th { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .photos img { width: 100%; aspect-ratio: 3 / 4; border-radius: 6px; cursor: zoom-in; border: 1px solid var(--line); }
 .photos figcaption { font-size: 11px; color: var(--muted); text-align: center; margin-top: 2px; }
 .photos .del { position: absolute; top: 4px; right: 4px; background: rgba(0,0,0,.6); color: #fff; border: 0; padding: 0 6px; }
-#lightbox { width: auto; max-width: 96vw; max-height: 96vh; background: #000; padding: 0; cursor: zoom-out; }
-#lightbox img { display: block; max-width: 96vw; max-height: calc(96vh - 30px); min-width: 120px; min-height: 120px; }
-#lbCap { color: #ddd; font-size: 12px; padding: 6px 10px; text-align: center; }
+#lightbox { width: auto; max-width: 96vw; max-height: 96vh; background: #111; padding: 10px; cursor: zoom-out; }
+#lbImgs { display: flex; gap: 12px; justify-content: center; align-items: flex-start; }
+#lbImgs figure { margin: 0; text-align: center; }
+#lbImgs img { display: block; max-width: calc(96vw - 20px); max-height: calc(96vh - 70px); min-width: 120px; min-height: 160px; object-fit: contain; background: #222; border-radius: 4px; }
+#lbImgs.two img { max-width: calc(48vw - 22px); }
+#lbImgs figcaption { color: #bbb; font-size: 12px; margin-top: 4px; }
+#lbCap { color: #eee; font-size: 13px; padding: 8px 4px 0; text-align: center; font-weight: 600; }
+
+/* 縮圖：滑鼠移上去放大預覽、點一下看正反面 */
+img.zoomable { cursor: zoom-in; }
+.hover-preview {
+  position: fixed; z-index: 150; pointer-events: none; background: var(--panel); padding: 6px;
+  border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.3);
+}
+.hover-preview img { display: block; max-width: 260px; max-height: 360px; border-radius: 4px; }
 
 /* ---------- toast ---------- */
 #toast {
