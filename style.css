@@ -327,8 +327,6 @@ td.nowrap { white-space: nowrap; }
 .mcert, .tcert { font-size: 12px; margin-top: 2px; }
 .input-link { display: flex; align-items: center; gap: 4px; }
 .input-link input { flex: 1; min-width: 0; color: var(--text); font-size: 14px; }
-.psa-fetch { display: flex; align-items: flex-end; }
-.psa-fetch button { width: 100%; }
 .note-box a, p.small a { color: inherit; }
 .stage-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; }
 .sd-row { display: grid; grid-template-columns: 1fr 140px auto auto; align-items: center; gap: 4px; }

@@ -24,7 +24,8 @@ function b64decode(b64) {
 }
 
 // ---------------------------------------------------------------- constants & state
-const LS = { settings: 'psa.settings', local: 'psa.localData', view: 'psa.view', filters: 'psa.filters', sort: 'psa.sort.v2', sort2: 'psa.sort2', psaToken: 'psa.psaApiToken' };
+const LS = { settings: 'psa.settings', local: 'psa.localData', view: 'psa.view', filters: 'psa.filters', sort: 'psa.sort.v2', sort2: 'psa.sort2' };
+localStorage.removeItem('psa.psaApiToken'); // 舊版 PSA API token，功能已拿掉
 const EMPTY_FILTERS = { q: '', status: '', sub: '', agent: '', plan: '', auto: '', grade: '', year: '', stage: '', photo: '', paid: '' };
 const DEFAULT_SORT = { key: 'recv', dir: 'asc' }; // 預設依收件日期（代送收件，沒有就用 PSA 收件）
 const DEFAULT_SORT2 = { key: 'cert', dir: 'asc' }; // 第二排序：第一排序一樣時，再依 PSA 編號小到大
@@ -288,145 +289,6 @@ function placePreview(e) {
   preview.style.left = x + 'px'; preview.style.top = y + 'px';
 }
 
-// ---------------------------------------------------------------- PSA 官方 API（抓卡片資料與圖片）
-// GitHub 模式：PSA token 存在私有資料 repo 的 settings.json（跟 cards.json 分開，匯出備份時不會帶出去），
-// 換裝置只要連上 GitHub 就有；本機模式才存在瀏覽器。
-const CFG_PATH = 'settings.json';
-const repoCfg = { data: {}, sha: null, loaded: false };
-const psaToken = () => (isGithub() ? repoCfg.data.psaToken || '' : localStorage.getItem(LS.psaToken) || '');
-async function loadRepoConfig() {
-  repoCfg.data = {}; repoCfg.sha = null; repoCfg.loaded = false;
-  try {
-    const r = await fetch(`${repoBase()}/contents/${encPath(CFG_PATH)}?ref=${encodeURIComponent(settings.branch)}`, { headers: ghHeaders(), cache: 'no-store' });
-    if (r.ok) {
-      const j = await r.json();
-      repoCfg.data = JSON.parse(b64decode(j.content || '')) || {};
-      repoCfg.sha = j.sha;
-    } else if (r.status !== 404 && r.status !== 409) throw await ghError(r);
-    repoCfg.loaded = true;
-  } catch (e) { console.warn('讀取 settings.json 失敗', e); return; }
-  // 舊版存在瀏覽器裡的 PSA token：搬進 repo
-  const old = localStorage.getItem(LS.psaToken);
-  if (old && !repoCfg.data.psaToken) {
-    try { await setPsaToken(old); localStorage.removeItem(LS.psaToken); toast('PSA token 已搬到私有 repo，其他裝置也能用'); }
-    catch (e) { console.warn(e); }
-  } else if (old) localStorage.removeItem(LS.psaToken);
-}
-async function setPsaToken(token) {
-  if (!isGithub()) {
-    if (token) localStorage.setItem(LS.psaToken, token); else localStorage.removeItem(LS.psaToken);
-    return;
-  }
-  if (!repoCfg.loaded) throw new Error('還沒讀到私有 repo 的設定，請先重新載入');
-  if ((repoCfg.data.psaToken || '') === token) return;
-  const next = { ...repoCfg.data };
-  if (token) next.psaToken = token; else delete next.psaToken;
-  repoCfg.sha = await ghPutFile(CFG_PATH, b64encode(JSON.stringify(next, null, 2) + '\n'), repoCfg.sha, '更新設定（PSA token）');
-  repoCfg.data = next;
-}
-async function psaApi(path) {
-  const t = psaToken();
-  if (!t) throw new Error('請先到「更多 → 設定」填入 PSA API Token');
-  const r = await fetch(`https://api.psacard.com/publicapi/cert/${path}`, { headers: { Authorization: `bearer ${t}` } });
-  if (r.status === 401 || r.status === 403) throw new Error('PSA API Token 無效或已過期，請到 PSA 網站重新產生');
-  if (r.status === 429) { const e = new Error('PSA API 今天的免費額度（每天 100 次）用完了，明天再試'); e.quota = true; throw e; }
-  if (!r.ok) throw new Error(`PSA API 錯誤 ${r.status}`);
-  const text = await r.text();
-  return text ? JSON.parse(text) : null;
-}
-const AUTO_RE = /AUTO(?:GRAPH)?\s*(?:GRADE)?\s*:?\s*(\d+(?:\.\d+)?)/;
-function psaGradeOf(cardGrade) {
-  const g = String(cardGrade || '').toUpperCase().replace(AUTO_RE, '').replace(/[\/|,]\s*$/, '').trim();
-  if (!g) return '';
-  const m = g.match(/(\d+(?:\.\d+)?)\s*$/) || g.match(/(\d+(?:\.\d+)?)/);
-  if (m) return m[1];
-  if (g.includes('AUTH')) return 'AUTH';
-  return g;
-}
-// 回傳 { info: 可帶入的欄位, images: [{kind, url}] }，只用 2 次 API
-async function psaLookup(certNo) {
-  const cert = String(certNo || '').replace(/\D/g, '');
-  if (!cert) throw new Error('請先填 PSA 編號');
-  const j = await psaApi(`GetByCertNumber/${cert}`);
-  const pc = j && j.PSACert;
-  if (!pc) throw new Error(`PSA 查不到證書 ${cert}${j?.ServerMessage ? `（${j.ServerMessage}）` : ''}`);
-  // 簽名分數：PSA 雙分數卡（卡片分數 + 簽名分數）。欄位名稱各版本不一，盡量都試
-  const autoRaw = pc.AutographGrade || pc.AutoGrade || pc.AutographCardGrade ||
-    (String(pc.CardGrade || '').toUpperCase().match(AUTO_RE) || String(pc.GradeDescription || '').toUpperCase().match(AUTO_RE) || [])[1] || '';
-  const info = {
-    player: pc.Subject || '',
-    title: pc.Variety || '',
-    year: pc.Year || '',
-    set: pc.Brand || '',
-    cardNo: pc.CardNumber ? (String(pc.CardNumber).startsWith('#') ? pc.CardNumber : '#' + pc.CardNumber) : '',
-    grade: psaGradeOf(pc.CardGrade),
-    autoGrade: autoRaw ? ((String(autoRaw).match(/\d+(?:\.\d+)?/) || [])[0] || String(autoRaw).toUpperCase()) : '',
-  };
-  let images = [];
-  try {
-    const imgs = await psaApi(`GetImagesByCertNumber/${cert}`);
-    images = (Array.isArray(imgs) ? imgs : []).filter(x => x && x.ImageURL)
-      .map(x => ({ kind: x.IsFrontImage ? 'psa_front' : 'psa_back', url: x.ImageURL }));
-  } catch (e) { if (e.quota) throw e; }
-  return { info, images };
-}
-// 下載 PSA 圖片存進私有 repo；下載失敗（例如網路或跨網域限制）時改存成外部連結
-async function psaSaveImages(card, images) {
-  const have = new Set((card.photos || []).map(p => p.source || p.url).filter(Boolean));
-  const added = [];
-  for (const im of images) {
-    if (have.has(im.url)) continue;
-    let p = null;
-    if (isGithub()) {
-      try {
-        const r = await fetch(im.url, { referrerPolicy: 'no-referrer' });
-        if (!r.ok) throw new Error(String(r.status));
-        p = await uploadPhoto(card.id, im.kind, await r.blob(), im.url);
-      } catch (e) { console.warn('PSA 圖片下載失敗，改存連結', e); }
-    }
-    added.push(p || { kind: im.kind, url: im.url, source: im.url });
-  }
-  return added;
-}
-// 填入 PSA 資料：空白欄位才填；分數以 PSA 為準
-const PSA_FIELDS = ['player', 'title', 'year', 'set', 'cardNo', 'grade', 'autoGrade'];
-function applyPsaInfo(target, info) {
-  const changed = [];
-  for (const k of ['player', 'title', 'year', 'set', 'cardNo']) if (info[k] && !String(target[k] || '').trim()) { target[k] = info[k]; changed.push(k); }
-  for (const k of ['grade', 'autoGrade']) if (info[k] && info[k] !== target[k]) { target[k] = info[k]; changed.push(k); }
-  return changed;
-}
-
-async function psaFetchAll() {
-  if (!psaToken()) { toast('請先到「更多 → 設定」填入 PSA API Token', 'err'); openSettings(false); return; }
-  const list = state.data.cards.filter(c => String(c.certNo || '').replace(/\D/g, '') &&
-    !(c.photos || []).some(p => p.kind === 'psa_front' || p.kind === 'psa_back'));
-  if (!list.length) { toast('沒有需要抓的卡片（已有 PSA 圖片，或還沒填PSA 編號）'); return; }
-  const max = 50; // 每張用 2 次，免費額度每天 100 次
-  const todo = list.slice(0, max);
-  if (!confirm(`要從 PSA 抓 ${todo.length} 張卡片的資料和圖片嗎？${list.length > max ? `\n（共 ${list.length} 張，PSA 每天只能查約 50 張，剩下的明天再按一次）` : ''}\n空白的名稱、年份、系列、卡號會自動填入，分數以 PSA 為準。`)) return;
-  let ok = 0, imgs = 0;
-  const fails = [];
-  for (const [i, c] of todo.entries()) {
-    setSync(`PSA 抓取中 ${i + 1}/${todo.length}…`);
-    try {
-      const { info, images } = await psaLookup(c.certNo);
-      applyPsaInfo(c, info);
-      const added = await psaSaveImages(c, images);
-      c.photos = [...(c.photos || []), ...added];
-      imgs += added.length; ok++;
-      markDirty();
-    } catch (e) {
-      fails.push(`${cardName(c)}：${e.message}`);
-      if (e.quota) break;
-    }
-  }
-  render();
-  if (ok) await save();
-  toast(`PSA 抓取完成：${ok} 張、${imgs} 張圖片${fails.length ? `；${fails.length} 張失敗` : ''}`, fails.length ? 'err' : '', 6000);
-  if (fails.length) console.warn(fails.join('\n'));
-  if (fails.length) alert('以下卡片沒抓到：\n' + fails.slice(0, 15).join('\n'));
-}
 lightbox.onclick = () => lightbox.close();
 
 // ---------------------------------------------------------------- load / save
@@ -442,7 +304,6 @@ async function load() {
       state.data = normalize(r.data);
       state.sha = r.sha;
       if (!r.data) toast('私有 repo 裡還沒有資料檔，第一次儲存時會自動建立');
-      await loadRepoConfig();
     }
     state.rev = state.savedRev = 0;
     setSync(settings.mode === 'local' ? '本機模式' : '已同步', 'ok');
@@ -1112,7 +973,6 @@ function openCard(id, template) {
       <label>簽名分數<input name="autoGrade" value="${esc(c.autoGrade)}" placeholder="簽名卡才需要，例：10"></label>
       <span class="hide-sm"></span>
       <label class="span2">PSA 編號<span class="input-link"><input name="certNo" value="${esc(c.certNo)}" inputmode="numeric"><a class="psa-link" data-certlink target="_blank" rel="noopener" title="在 PSA 網站查看" href="${esc(psaCertUrl(c.certNo) || '#')}"${psaCertUrl(c.certNo) ? '' : ' hidden'}>${LINK_ICON}</a></span></label>
-      <div class="psa-fetch"><button type="button" data-k="psa" title="用 PSA 編號從 PSA 帶入資料和圖片">從 PSA 抓取</button></div>
     </div>
     <h3>各階段日期 <span class="muted">（沒記錄到就留空）</span></h3>
     <div class="stage-dates">${st.map(s => `
@@ -1128,7 +988,7 @@ function openCard(id, template) {
         ${UPLOAD_KINDS.map(k => `<label class="btn">＋ ${PHOTO_KINDS[k]}<input type="file" accept="image/*" hidden data-upload="${k}"></label>`).join('')}
         <span class="muted small" id="upStatus">每個位置放一張，重新上傳會換掉舊的；會自動縮小後存到私有 repo</span>
       </div>`
-    : '<p class="muted small">本機模式不能上傳照片（PSA 圖片只會存成連結），要改用 GitHub 模式才能存檔。</p>'}
+    : '<p class="muted small">本機模式不能上傳照片，要改用 GitHub 模式才能存檔。</p>'}
     <div class="photos" id="photoGrid"></div>
     <label class="block">備註<textarea name="note" rows="2">${esc(c.note)}</textarea></label>
     <footer class="dlg-foot">
@@ -1221,28 +1081,6 @@ function openCard(id, template) {
       removed.push(p); drawPhotos(); return;
     }
     switch (t.dataset.k) {
-      case 'psa': {
-        if (busy) { toast('還在處理中，請稍等'); return; }
-        busy++; t.disabled = true; t.textContent = '抓取中…';
-        try {
-          const { info, images } = await psaLookup($('[name=certNo]', root).value);
-          // 填到表單上（空白欄位才填，分數以 PSA 為準）
-          const form = {};
-          for (const k of PSA_FIELDS) form[k] = $(`[name=${k}]`, root).value;
-          const changed = applyPsaInfo(form, info);
-          changed.forEach(k => { $(`[name=${k}]`, root).value = form[k]; });
-          const added = await psaSaveImages({ id: c.id, photos }, images);
-          added.forEach(p => { photos.push(p); if (p.sha) uploaded.push(p); });
-          if (committed || !dlg.open) { deletePhotos(added); return; }
-          drawPhotos();
-          const linkOnly = added.filter(p => !p.path).length;
-          toast(`已帶入 ${changed.length} 個欄位、${added.length} 張圖片` +
-            (images.length ? '' : '（PSA 沒有這張的圖片，較舊的證書通常沒有）') +
-            (linkOnly && isGithub() ? `；${linkOnly} 張只存了連結` : ''), '', 5000);
-        } catch (err) { toast(err.message, 'err', 6000); }
-        finally { busy--; t.disabled = false; t.textContent = '從 PSA 抓取'; }
-        break;
-      }
       case 'cancel': closeDialog(); break;
       case 'ok': {
         if (busy) { toast('照片還在上傳，請稍等'); return; }
@@ -1492,12 +1330,6 @@ function openSettings(firstRun) {
       <div class="note-box">Token 只會存在<b>這個瀏覽器</b>的 localStorage，不會出現在網頁原始碼或公開的 repo。
         請用 Fine-grained token，只授權資料 repo、只開 <b>Contents：Read and write</b>。在公用電腦用完請按「登出」。</div>
     </div>
-    <h3>PSA 官方 API <span class="muted">（選填：用 PSA 編號自動抓資料和圖片）</span></h3>
-    <div class="form-grid">
-      <label class="span3">PSA API Token<input name="psaToken" type="password" value="${esc(psaToken())}" placeholder="從 psacard.com/publicapi 取得" autocomplete="off"></label>
-    </div>
-    <p class="muted small">先登入 PSA 網站，到 <a href="https://www.psacard.com/publicapi" target="_blank" rel="noopener">psacard.com/publicapi</a> 產生 access token 再貼到這裡。免費版每天 100 次，抓一張卡用 2 次。<br>
-      GitHub 模式下，這個 token 會存在私有資料 repo 的 <code>settings.json</code>，換裝置不用重新輸入（匯出備份時不會包含它）。</p>
     ${state.data ? `<h3>其他</h3>
     <div class="form-grid"><label>金額幣別符號<input name="currency" value="${esc(state.data.currency)}" placeholder="NT$"></label></div>` : ''}
     <h3>備份</h3>
@@ -1516,13 +1348,6 @@ function openSettings(firstRun) {
   const syncMode = () => { $('#ghFields', root).hidden = modeSel.value === 'local'; };
   modeSel.onchange = syncMode; syncMode();
   const v = n => $(`[name=${n}]`, root).value.trim();
-  const ptInitial = psaToken();
-  const applyPsa = async pt => {
-    if (pt === ptInitial) return;
-    try { await setPsaToken(pt); toast(pt ? (isGithub() ? 'PSA token 已存到私有 repo' : 'PSA token 已儲存') : 'PSA token 已清除'); }
-    catch (err) { toast('PSA token 儲存失敗：' + err.message, 'err', 6000); }
-  };
-
   $('[name=file]', root).onchange = async e => {
     const f = e.target.files[0];
     if (!f) return;
@@ -1546,20 +1371,18 @@ function openSettings(firstRun) {
         if (isDirty() && !confirm('還有未儲存的修改，確定要登出？')) return;
         if (settings) { settings = { ...settings, token: '' }; localStorage.setItem(LS.settings, JSON.stringify(settings)); }
         state.data = null; state.rev = state.savedRev = 0;
-        repoCfg.data = {}; repoCfg.sha = null; repoCfg.loaded = false;
         setSync(''); render(); openSettings(true);
         break;
       case 'ok': {
         const next = modeSel.value === 'local'
           ? { ...(settings || {}), mode: 'local' }
           : { mode: 'github', owner: v('owner'), repo: v('repo'), branch: v('branch') || 'main', path: v('path') || 'cards.json', token: v('token') };
-        const pt = v('psaToken');
         const sameConn = settings && JSON.stringify(next) === JSON.stringify(settings);
         if (state.data && $('[name=currency]', root)) {
           const cur = $('[name=currency]', root).value.trim();
           if (cur !== state.data.currency) { state.data.currency = cur; markDirty(); }
         }
-        if (sameConn) { closeDialog(); render(); await applyPsa(pt); return; }
+        if (sameConn) { closeDialog(); render(); return; }
         if (next.mode === 'github') {
           if (!next.owner || !next.repo || !next.token) { toast('請填帳號、repo 和 token', 'err'); return; }
           t.disabled = true; t.textContent = '檢查中…';
@@ -1576,7 +1399,6 @@ function openSettings(firstRun) {
         photoCache.clear();
         closeDialog();
         await load();
-        if (state.data) await applyPsa(pt);
         break;
       }
     }
@@ -1851,7 +1673,6 @@ menu.addEventListener('click', e => {
     importCsv: pickCsv,
     exportCsv: withData(exportCsv),
     template: withData(downloadTemplate),
-    psaAll: withData(psaFetchAll),
     settings: () => openSettings(false),
   })[b.dataset.menu]();
 });
