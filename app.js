@@ -933,12 +933,17 @@ function renderStatsView(cards) {
   });
   const tot = k => sum(rows.map(r => r[k]));
   const m = v => (v ? money(v) : '<span class="muted">—</span>');
+  // 運費、代送費、其他：全部都是 0 就不顯示那一欄；只剩鑑定費時也不需要「總計」
+  const extra = [['ship', '運費'], ['agent', '代送費'], ['other', '其他']].filter(([k]) => tot(k) > 0);
+  const showTotal = extra.length > 0;
   const costTable = `<div class="scroll-x"><table class="list num-right"><thead><tr>
-      <th>批次</th><th>代送</th><th>張數</th><th>鑑定費</th><th>運費</th><th>代送費</th><th>其他</th><th>總計</th><th>每張平均</th><th>完成平均天數</th></tr></thead><tbody>
-    ${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.agentName)}</td><td>${r.n}</td><td>${m(r.grading)}</td><td>${m(r.ship)}</td><td>${m(r.agent)}</td><td>${m(r.other)}</td>
-      <td><b>${m(r.total)}</b></td><td>${m(r.total / r.n)}</td><td>${r.days ?? '<span class="muted">—</span>'}</td></tr>`).join('')}
-    </tbody><tfoot><tr><th>合計</th><th></th><th>${tot('n')}</th><th>${m(tot('grading'))}</th><th>${m(tot('ship'))}</th><th>${m(tot('agent'))}</th><th>${m(tot('other'))}</th>
-      <th>${m(tot('total'))}</th><th>${m(tot('total') / tot('n'))}</th><th></th></tr></tfoot></table></div>`;
+      <th>批次</th><th>代送</th><th>張數</th><th>鑑定費</th>${extra.map(([, l]) => `<th>${l}</th>`).join('')}${showTotal ? '<th>總計</th>' : ''}<th>每張平均</th><th>完成平均天數</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.agentName)}</td><td>${r.n}</td><td>${showTotal ? m(r.grading) : `<b>${m(r.grading)}</b>`}</td>${extra.map(([k]) => `<td>${m(r[k])}</td>`).join('')}
+      ${showTotal ? `<td><b>${m(r.total)}</b></td>` : ''}<td>${m(r.total / r.n)}</td><td>${r.days ?? '<span class="muted">—</span>'}</td></tr>`).join('')}
+    </tbody><tfoot><tr><th>合計</th><th></th><th>${tot('n')}</th><th>${m(tot('grading'))}</th>${extra.map(([k]) => `<th>${m(tot(k))}</th>`).join('')}
+      ${showTotal ? `<th>${m(tot('total'))}</th>` : ''}<th>${m(tot('total') / tot('n'))}</th><th></th></tr></tfoot></table></div>`;
+  const costNote = showTotal ? '鑑定費按每張卡加總；運費、代送費和其他費用填在批次上，按張數平均分攤到每張卡。'
+    : '鑑定費按每張卡加總。之後如果在批次填了運費、代送費或其他費用，這裡會自動多出那些欄位。';
 
   // 依代送的速度
   const byAgent = new Map();
@@ -964,15 +969,15 @@ function renderStatsView(cards) {
       <div class="tile-stat"><span>已出分</span><b>${graded.length}</b><small>/ ${cards.length} 張</small></div>
       <div class="tile-stat"><span>卡片 PSA 10 比例</span><b>${nums.length ? Math.round(tens / nums.length * 100) + '%' : '—'}</b><small>${tens} 張 10 分</small></div>
       <div class="tile-stat"><span>卡片平均分數</span><b>${nums.length ? (sum(nums) / nums.length).toFixed(1) : '—'}</b><small>不含 AUTH 等非數字</small></div>
-      <div class="tile-stat"><span>總花費</span><b>${money(totalCost)}</b><small>每張平均 ${money(cards.length ? totalCost / cards.length : 0)}</small></div>
+      <div class="tile-stat"><span>${showTotal ? '總花費' : '鑑定費合計'}</span><b>${money(totalCost)}</b><small>每張平均 ${money(cards.length ? totalCost / cards.length : 0)}</small></div>
       <div class="tile-stat"><span>完成平均</span><b>${avgDays ?? '—'}</b><small>天（${done.length} 張已完成）</small></div>
     </div>
     <div class="chart-row">
       <section class="panel"><h3>卡片分數分布</h3>${cardChart}</section>
       ${autoChart ? `<section class="panel"><h3>簽名分數分布 <span class="muted small">（${cards.filter(c => normGrade(c.autoGrade)).length} 張簽名卡）</span></h3>${autoChart}</section>` : ''}
     </div>
-    <section class="panel"><h3>費用（依批次）</h3>
-      <p class="muted small">鑑定費按每張卡加總；運費、代送費和其他費用填在批次上，按張數平均分攤到每張卡。</p>${costTable}</section>
+    <section class="panel"><h3>${showTotal ? '費用（依批次）' : '鑑定費（依批次）'}</h3>
+      <p class="muted small">${costNote}</p>${costTable}</section>
     <section class="panel"><h3>代送比較</h3>${agentTable}</section>
   </div>`;
 }
