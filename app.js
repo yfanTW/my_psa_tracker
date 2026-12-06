@@ -508,8 +508,9 @@ const cardSub = c => [c.player ? c.title : '', c.year, c.set, c.cardNo].filter(B
 const money = n => `${state.data.currency || ''}${(Math.round(n * 100) / 100).toLocaleString('zh-TW', { maximumFractionDigits: 2 })}`;
 const normGrade = g => String(g ?? '').replace(/^psa\s*/i, '').trim().toUpperCase();
 
-// 這個批次到 PSA「Complete」就算完成（例如 eBay 直送，卡片不會寄回來）。沒設定過的批次，代送名稱有 eBay 就自動算
-const endsAtComplete = s => !!s && (s.endAtComplete ?? /e-?bay/i.test(s.agent || ''));
+// 這個批次到 PSA「Complete」就算完成（例如 eBay 直送，卡片不會寄回來）。沒設定過的批次，批次名稱或代送有 eBay 就自動算
+const isEbay = s => /e-?bay/i.test(`${s.name || ''} ${s.agent || ''}`);
+const endsAtComplete = s => !!s && (s.endAtComplete ?? isEbay(s));
 const COMPLETE_ID = 'psa_shipped';
 function cardProgress(c) {
   const st = stages();
@@ -1245,7 +1246,7 @@ function openSubEdit(id) {
   const endBox = $('[name=endAtComplete]', root);
   let endTouched = s.endAtComplete !== undefined;
   endBox.onchange = () => { endTouched = true; };
-  $('[name=agent]', root).oninput = e => { if (!endTouched) endBox.checked = /e-?bay/i.test(e.target.value); }; // 打 eBay 自動勾
+  for (const n of ['name', 'agent']) $(`[name=${n}]`, root).oninput = () => { if (!endTouched) endBox.checked = isEbay({ name: v('name'), agent: v('agent') }); };
   root.onclick = e => {
     const t = e.target.closest('button');
     if (!t) return;
