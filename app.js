@@ -527,6 +527,7 @@ function render() {
   }
   if (state.view === 'board') main.innerHTML = renderBoard(cards);
   else if (state.view === 'stats') main.innerHTML = renderStatsView(cards);
+  else if (state.view === 'batches') main.innerHTML = renderBatchView(cards);
   else main.innerHTML = mobileMQ.matches ? renderMobileList(cards) : renderTable(cards);
 
   const w = $('.table-wrap') || $('.board');
@@ -797,6 +798,93 @@ function donutChart(label, entries, { keepOrder = false } = {}) {
       </tbody></table></details>`;
 }
 const countBy = (cards, fn) => { const m = new Map(); cards.forEach(c => { const k = fn(c); m.set(k, (m.get(k) || 0) + 1); }); return [...m.entries()]; };
+
+// --- 批次總覽
+// 依階段把卡片分成幾個大段，進度條由淺到深 = 越來越接近完成
+const PHASES = [
+  ['notstarted', '尚未開始'], ['agent', '代送處理中'], ['psa', 'PSA 處理中'], ['return', '回程中'], ['done', '已完成'],
+];
+function phaseOf(c) {
+  const p = cardProgress(c);
+  if (p.done) return 'done';
+  if (p.lastIdx < 0) return 'notstarted';
+  const st = stages(), ai = st.findIndex(s => s.id === 'arrived'), ci = st.findIndex(s => s.id === COMPLETE_ID);
+  if (ai >= 0 && p.lastIdx < ai) return 'agent';
+  if (ci >= 0 && p.lastIdx >= ci) return 'return';
+  return 'psa';
+}
+const LS_BATCH_HIDE = 'psa.batchHideDone';
+function renderBatchView(cards) {
+  if (!cards.length) return noMatch();
+  const hideDone = localStorage.getItem(LS_BATCH_HIDE) === '1';
+  const groups = new Map(); // 照送件批次的順序
+  state.data.submissions.forEach(s => groups.set(s.id, { s, cards: [] }));
+  const none = { s: null, cards: [] };
+  cards.forEach(c => (groups.get(c.submissionId) || none).cards.push(c));
+  let list = [...groups.values(), none].filter(g => g.cards.length);
+  const total = list.length;
+  list.forEach(g => {
+    g.ph = Object.fromEntries(PHASES.map(([k]) => [k, 0]));
+    g.cards.forEach(c => g.ph[phaseOf(c)]++);
+    g.allDone = g.ph.done === g.cards.length;
+  });
+  const doneCount = list.filter(g => g.allDone).length;
+  if (hideDone) list = list.filter(g => !g.allDone);
+  const legend = `<ul class="phase-legend">${PHASES.map(([k, n]) => `<li><i class="sw ph-${k}"></i>${n}</li>`).join('')}</ul>`;
+  const head = `<div class="batch-head">
+    <span class="muted">${total} 個批次，${doneCount} 個已全部完成</span>
+    <label class="check"><input type="checkbox" data-act="batchHideDone"${hideDone ? ' checked' : ''}> 隱藏已完成的批次</label>
+    <span class="spacer"></span>${legend}</div>`;
+  if (!list.length) return `<div class="batchview">${head}<div class="empty"><p>所有批次都完成了 🎉</p></div></div>`;
+  return `<div class="batchview">${head}<div class="batch-list">${list.map(batchCard).join('')}</div></div>`;
+}
+function batchCard(g) {
+  const { s, cards: cs, ph } = g, n = cs.length, st = stages();
+  const ps = cs.map(cardProgress);
+  const firsts = ps.map(p => p.first).filter(Boolean).sort();
+  const start = firsts[0] || null;
+  const doneLasts = ps.filter(p => p.done).map(p => p.last).filter(Boolean).sort();
+  const days = start ? (g.allDone ? dayDiff(start, doneLasts[doneLasts.length - 1]) : dayDiff(start, todayStr())) : null;
+  // 還沒完成的卡，最多停在哪個階段
+  const at = new Map();
+  ps.forEach(p => { if (!p.done && p.lastIdx >= 0) at.set(p.lastIdx, (at.get(p.lastIdx) || 0) + 1); });
+  const [topIdx, topN] = [...at.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0] || [];
+  const latest = ps.map(p => p.last).filter(Boolean).sort().pop();
+  // 出分
+  const grades = cs.map(c => normGrade(c.grade)).filter(Boolean);
+  const gc = new Map(); grades.forEach(x => gc.set(x, (gc.get(x) || 0) + 1));
+  const gradeTxt = [...gc.entries()].sort((a, b) => gradeSort(a[0], b[0])).map(([x, k]) => `<span class="gchip${x === '10' ? ' ten' : ''}">PSA ${esc(x)} × ${k}</span>`).join('');
+  const fee = sum(cs.map(cardCost)), paid = cs.filter(c => c.paid).length;
+  const pct = k => Math.round(ph[k] / n * 1000) / 10;
+  const segs = PHASES.filter(([k]) => ph[k]).map(([k, name]) =>
+    `<i class="ph-${k}" style="flex:${ph[k]}" data-tip="${esc(`${name}：${ph[k]} 張（${pct(k)}%）`)}"></i>`).join('');
+  const summary = PHASES.filter(([k]) => ph[k]).map(([k, name]) => `${name} <b>${ph[k]}</b>`).join(' · ');
+  const status = g.allDone ? '<span class="badge done">全部完成</span>'
+    : ph.notstarted === n ? '<span class="badge">尚未開始</span>' : '<span class="badge active">進行中</span>';
+  const order = s?.psaOrderNo ? `<span class="muted small">PSA 訂單 ${esc(s.psaOrderNo)}</span>` : '';
+  return `<article class="panel batch-card${g.allDone ? ' is-done' : ''}">
+    <header>
+      <div><h3>${s ? esc(s.name) : '未分批'}</h3>
+        <div class="sub">${s ? `${esc(s.agent || '直送')}${s.service ? ` · <span class="badge plan">${esc(s.service)}</span>` : ''}` : '沒有指定批次的卡片'} ${order}</div></div>
+      <div class="bc-right">${status}<b class="bc-n">${n}</b><span class="muted small">張</span></div>
+    </header>
+    <div class="phase-bar" role="img" aria-label="${esc(summary.replace(/<\/?b>/g, ''))}">${segs}</div>
+    <div class="bc-sum">${summary}</div>
+    <dl class="bc-facts">
+      <div><dt>開始</dt><dd>${start ? esc(start) : '—'}</dd></div>
+      <div><dt>${g.allDone ? '共花' : '已經過'}</dt><dd>${days != null ? `${days} 天` : '—'}</dd></div>
+      <div><dt>最近更新</dt><dd>${latest ? esc(latest) : '—'}</dd></div>
+      <div><dt>目前最多在</dt><dd>${topIdx != null ? `${esc(st[topIdx].name)}（${topN} 張）` : g.allDone ? '已完成' : '—'}</dd></div>
+      <div><dt>費用</dt><dd>${fee ? money(fee) : '—'}</dd></div>
+      <div><dt>付款</dt><dd>${paid === n ? '<span class="ok-txt">全部已付</span>' : `已付 ${paid} / ${n}`}</dd></div>
+    </dl>
+    ${gradeTxt ? `<div class="bc-grades"><span class="muted small">出分 ${grades.length} / ${n}</span>${gradeTxt}</div>` : ''}
+    <footer>
+      <button type="button" data-act="batchCards" data-sub="${s ? esc(s.id) : '__none'}">看這批的卡片</button>
+      ${s ? `<button type="button" data-act="batchEdit" data-sub="${esc(s.id)}">整批填日期 / 編輯</button>` : ''}
+    </footer>
+  </article>`;
+}
 
 function renderStatsView(cards) {
   if (!cards.length) return noMatch();
@@ -1711,6 +1799,11 @@ main.addEventListener('click', e => {
     case 'viewPhotos': { const c = findCard(t.dataset.id); if (c) openViewer(c); break; }
     case 'clearFilters': state.filters = { ...EMPTY_FILTERS }; saveFilters(); render(); break;
     case 'sort': cycleSort(t.dataset.sort); break;
+    case 'batchCards':
+      state.filters.sub = t.dataset.sub; saveFilters();
+      state.view = 'table'; localStorage.setItem(LS.view, state.view); render(); window.scrollTo(0, 0);
+      break;
+    case 'batchEdit': openSubEdit(t.dataset.sub); break;
     case 'paid': {
       const c = findCard(t.dataset.id);
       if (!c) break;
@@ -1724,6 +1817,7 @@ main.addEventListener('click', e => {
 // 表格內直接改日期
 main.addEventListener('change', e => {
   const i = e.target;
+  if (i.dataset.act === 'batchHideDone') { localStorage.setItem(LS_BATCH_HIDE, i.checked ? '1' : '0'); render(); return; }
   if (i.dataset.act !== 'date') return;
   const c = findCard(i.dataset.id);
   if (!c) return;

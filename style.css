@@ -426,3 +426,51 @@ img.zoomable { cursor: zoom-in; }
 
 /* 表格的分數欄置中 */
 table.grid th.c-grade, table.grid td.c-grade { text-align: center; }
+
+/* ---------- 批次總覽 ---------- */
+:root {
+  --ph-notstarted: #c9ced8; --ph-agent: #92b3ee; --ph-psa: #5f8ce3; --ph-return: #3366cc; --ph-done: #1d3f8a;
+}
+:root[data-theme="dark"] {
+  --ph-notstarted: #454b57; --ph-agent: #3a5fa6; --ph-psa: #4f7fdc; --ph-return: #7ea6ef; --ph-done: #b4cdf6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --ph-notstarted: #454b57; --ph-agent: #3a5fa6; --ph-psa: #4f7fdc; --ph-return: #7ea6ef; --ph-done: #b4cdf6; }
+}
+.ph-notstarted { background: var(--ph-notstarted); } .ph-agent { background: var(--ph-agent); } .ph-psa { background: var(--ph-psa); }
+.ph-return { background: var(--ph-return); } .ph-done { background: var(--ph-done); }
+.batchview { padding: 12px 16px 40px; max-width: 1200px; }
+.batch-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; font-size: 13px; }
+.batch-head .check { padding: 0; display: inline-flex; align-items: center; gap: 6px; }
+.phase-legend { list-style: none; display: flex; gap: 12px; flex-wrap: wrap; margin: 0; padding: 0; color: var(--muted); font-size: 12px; }
+.phase-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.phase-legend .sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.batch-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.batch-card { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.batch-card.is-done { opacity: .85; }
+.batch-card header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.batch-card h3 { margin: 0 0 2px; font-size: 15px; }
+.batch-card .sub { font-size: 12px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.bc-right { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.bc-right .badge { align-self: center; }
+.bc-n { font-size: 22px; font-weight: 600; line-height: 1; }
+.badge.active { background: color-mix(in srgb, var(--series) 14%, var(--panel)); border-color: transparent; color: var(--text); }
+.phase-bar { display: flex; gap: 2px; height: 12px; border-radius: 4px; overflow: hidden; background: var(--panel); }
+.phase-bar i { display: block; min-width: 4px; cursor: default; }
+.phase-bar i:hover { filter: brightness(1.08); }
+.bc-sum { font-size: 12px; color: var(--muted); margin-top: -4px; }
+.bc-sum b { color: var(--text); font-weight: 600; }
+.bc-facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; margin: 0; font-size: 13px; }
+.bc-facts dt { font-size: 11px; color: var(--muted); }
+.bc-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ok-txt { color: var(--ok); }
+.bc-grades { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.gchip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+.gchip.ten { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.batch-card footer { display: flex; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 10px; margin-top: auto; }
+.batch-card footer button { font-size: 13px; }
+@media (max-width: 640px) {
+  .batchview { padding: 10px; }
+  .batch-list { grid-template-columns: 1fr; }
+  .bc-facts { grid-template-columns: repeat(2, 1fr); }
+}
