@@ -39,7 +39,15 @@ const DEFAULT_STAGES = [
   { id: 'agent_back', name: '代送收回' },
   { id: 'received', name: '收到' },
 ];
-const PHOTO_KINDS = { card: '卡片', slab: '評級卡', psa_front: 'PSA 正面', psa_back: 'PSA 背面' };
+// 照片種類（依顯示順序）。card / slab 是舊版沒分正反面的照片
+const PHOTO_KINDS = {
+  card_front: '卡片正面', card_back: '卡片背面',
+  slab_front: '評級卡正面', slab_back: '評級卡背面',
+  psa_front: '評級卡正面（PSA）', psa_back: '評級卡背面（PSA）',
+  card: '卡片', slab: '評級卡',
+};
+const KIND_ORDER = Object.keys(PHOTO_KINDS);
+const UPLOAD_KINDS = ['card_front', 'card_back', 'slab_front', 'slab_back'];
 
 let settings = readJSON(LS.settings);
 const state = {
@@ -208,7 +216,8 @@ function deletePhotos(list) {
 }
 function coverPhoto(c) {
   const ps = c.photos || [];
-  return ps.find(p => p.kind === 'psa_front') || ps.find(p => p.kind === 'slab') || ps[0];
+  for (const k of ['psa_front', 'slab_front', 'slab', 'card_front', 'card']) { const p = ps.find(x => x.kind === k); if (p) return p; }
+  return ps[0];
 }
 // 照片可能存在私有 repo（path），或只是外部連結（url，例如存檔失敗時保留 PSA 的圖片網址）
 function photoImg(p, extra = '') {
@@ -442,6 +451,7 @@ const stages = () => state.data.stages;
 const findCard = id => state.data.cards.find(c => c.id === id);
 const findSub = id => state.data.submissions.find(s => s.id === id);
 const subOf = c => (c.submissionId ? findSub(c.submissionId) : null);
+const subLabel = s => [s.name, s.agent || '直送', s.service].filter(Boolean).join(' · ');
 const cardName = c => c.player || c.title || '(未命名)';
 const cardSub = c => [c.player ? c.title : '', c.year, c.set, c.cardNo].filter(Boolean).join(' · ');
 const money = n => `${state.data.currency || ''}${(Math.round(n * 100) / 100).toLocaleString('zh-TW', { maximumFractionDigits: 2 })}`;
@@ -576,14 +586,14 @@ function renderTable(cards) {
   if (!cards.length) return noMatch();
   const st = stages();
   let h = `<div class="table-wrap"><table class="grid"><thead><tr>
-    <th class="sticky-col">卡片</th><th>限量</th><th>簽名</th><th>批次 / 代送</th>
+    <th class="sticky-col">卡片</th><th>限量</th><th>簽名</th><th>批次 / 代送</th><th>送鑑定方案</th>
     ${st.map(s => `<th class="date-col">${esc(s.name)}</th>`).join('')}
-    <th>天數</th><th>卡片分數</th><th>簽名分數</th><th>PSA 編號</th><th>成本</th></tr></thead><tbody>`;
+    <th>天數</th><th>卡片分數</th><th>簽名分數</th><th>PSA 編號</th><th>鑑定費</th></tr></thead><tbody>`;
   for (const c of cards) h += tableRow(c);
   return h + '</tbody></table></div>';
 }
 function tableRow(c) {
-  const p = cardProgress(c), s = subOf(c), cost = cardCost(c);
+  const p = cardProgress(c), s = subOf(c);
   const nPhotos = (c.photos || []).length;
   return `<tr class="st-${p.status}" data-id="${esc(c.id)}">
     <td class="sticky-col"><div class="cell-card">${thumb(c)}<div>
@@ -592,6 +602,7 @@ function tableRow(c) {
     <td>${esc(c.limited)}</td>
     <td>${c.auto ? '<span class="badge auto">簽名</span>' : ''}</td>
     <td>${s ? `${esc(s.name)}<div class="sub">${esc(s.agent || '直送')}</div>` : '<span class="muted">—</span>'}</td>
+    <td>${s?.service ? `<span class="badge plan">${esc(s.service)}</span>` : ''}</td>
     ${stages().map((sg, i) => {
       const v = c.dates[sg.id] || '';
       return `<td class="date-col${i === p.lastIdx ? ' current' : ''}"><input type="date" class="${v ? '' : 'empty'}" data-act="date" data-id="${esc(c.id)}" data-stage="${esc(sg.id)}" value="${esc(v)}" title="${esc(sg.name)}"></td>`;
@@ -600,7 +611,7 @@ function tableRow(c) {
     <td>${c.grade ? `<span class="badge grade">${esc(c.grade)}</span>` : ''}</td>
     <td>${c.autoGrade ? `<span class="badge grade-auto">${esc(c.autoGrade)}</span>` : ''}</td>
     <td>${esc(c.certNo)}</td>
-    <td class="num">${cost ? money(cost) : ''}</td>
+    <td class="num">${num(c.gradingFee) ? money(num(c.gradingFee)) : ''}</td>
   </tr>`;
 }
 function daysCell(p) {
@@ -632,7 +643,7 @@ function renderMobileList(cards) {
         <div class="badges">${badges(c, 'PSA ')}</div>
         <div class="mstage"><b>${esc(p.stageName)}</b>${cur ? ` · ${esc(cur.slice(5).replace('-', '/'))}` : ''}${p.total != null ? ` · 共 ${p.total} 天` : ''}</div>
         <div class="dots" aria-hidden="true">${st.map((x, i) => `<i class="${c.dates[x.id] ? 'on' : ''}${i === p.lastIdx ? ' cur' : ''}"></i>`).join('')}</div>
-        <div class="sub">${s ? esc(s.name) + ' · ' + esc(s.agent || '直送') : '未分批'}</div>
+        <div class="sub">${s ? esc(subLabel(s)) : '未分批'}</div>
       </div></article>`;
   }).join('')}</div>`;
 }
@@ -660,7 +671,7 @@ function cardTile(c) {
     <div class="t-title">${esc(cardName(c))}</div>
     <div class="sub">${esc(cardSub(c))}</div>
     <div class="badges">${badges(c, 'PSA ')}</div>
-    <div class="t-foot"><span>${s ? esc(s.name) + ' · ' + esc(s.agent || '直送') : ''}</span>
+    <div class="t-foot"><span>${s ? esc(subLabel(s)) : ''}</span>
       <span>${cur ? esc(cur.slice(5).replace('-', '/')) : ''}${p.sinceLast != null ? ` · <span class="${stale ? 'stale' : ''}">${p.sinceLast} 天</span>` : ''}</span></div>
   </article>`;
 }
@@ -725,7 +736,7 @@ function renderStatsView(cards) {
   const tot = k => sum(rows.map(r => r[k]));
   const m = v => (v ? money(v) : '<span class="muted">—</span>');
   const costTable = `<div class="scroll-x"><table class="list num-right"><thead><tr>
-      <th>批次</th><th>代送</th><th>張數</th><th>送件費</th><th>運費</th><th>代送費</th><th>其他</th><th>總計</th><th>每張平均</th><th>完成平均天數</th></tr></thead><tbody>
+      <th>批次</th><th>代送</th><th>張數</th><th>鑑定費</th><th>運費</th><th>代送費</th><th>其他</th><th>總計</th><th>每張平均</th><th>完成平均天數</th></tr></thead><tbody>
     ${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.agentName)}</td><td>${r.n}</td><td>${m(r.grading)}</td><td>${m(r.ship)}</td><td>${m(r.agent)}</td><td>${m(r.other)}</td>
       <td><b>${m(r.total)}</b></td><td>${m(r.total / r.n)}</td><td>${r.days ?? '<span class="muted">—</span>'}</td></tr>`).join('')}
     </tbody><tfoot><tr><th>合計</th><th></th><th>${tot('n')}</th><th>${m(tot('grading'))}</th><th>${m(tot('ship'))}</th><th>${m(tot('agent'))}</th><th>${m(tot('other'))}</th>
@@ -763,7 +774,7 @@ function renderStatsView(cards) {
       ${autoChart ? `<section class="panel"><h3>簽名分數分布 <span class="muted small">（${cards.filter(c => normGrade(c.autoGrade)).length} 張簽名卡）</span></h3>${autoChart}</section>` : ''}
     </div>
     <section class="panel"><h3>費用（依批次）</h3>
-      <p class="muted small">送件費按每張卡加總；運費、代送費和其他費用填在批次上，按張數平均分攤到每張卡。</p>${costTable}</section>
+      <p class="muted small">鑑定費按每張卡加總；運費、代送費和其他費用填在批次上，按張數平均分攤到每張卡。</p>${costTable}</section>
     <section class="panel"><h3>代送比較</h3>${agentTable}</section>
   </div>`;
 }
@@ -819,7 +830,7 @@ function openCard(id, template) {
       <label class="check"><input type="checkbox" name="auto"${c.auto ? ' checked' : ''}> 簽名卡</label>
       <label>申報價值<input name="declaredValue" value="${esc(c.declaredValue)}" inputmode="decimal" placeholder="USD"></label>
       <label class="span2">送件批次<select name="submissionId">${subOptions(c.submissionId)}</select></label>
-      <label>送件費（這張）<input name="gradingFee" value="${esc(c.gradingFee)}" inputmode="decimal" placeholder="${esc(state.data.currency)}"></label>
+      <label>鑑定費（這張）<input name="gradingFee" value="${esc(c.gradingFee)}" inputmode="decimal" placeholder="${esc(state.data.currency)}"></label>
       <label>卡片分數<input name="grade" value="${esc(c.grade)}" placeholder="10 / 9 / AUTH…"></label>
       <label>簽名分數<input name="autoGrade" value="${esc(c.autoGrade)}" placeholder="簽名卡才需要，例：10"></label>
       <span class="hide-sm"></span>
@@ -837,9 +848,8 @@ function openCard(id, template) {
     <h3>照片</h3>
     ${isGithub() ? `
       <div class="photo-actions">
-        <label class="btn">＋ 卡片照片<input type="file" accept="image/*" multiple hidden data-upload="card"></label>
-        <label class="btn">＋ 評級卡照片<input type="file" accept="image/*" multiple hidden data-upload="slab"></label>
-        <span class="muted small" id="upStatus">會自動縮小後存到私有 repo</span>
+        ${UPLOAD_KINDS.map(k => `<label class="btn">＋ ${PHOTO_KINDS[k]}<input type="file" accept="image/*" hidden data-upload="${k}"></label>`).join('')}
+        <span class="muted small" id="upStatus">每個位置放一張，重新上傳會換掉舊的；會自動縮小後存到私有 repo</span>
       </div>`
     : '<p class="muted small">本機模式不能上傳照片（PSA 圖片只會存成連結），要改用 GitHub 模式才能存檔。</p>'}
     <div class="photos" id="photoGrid"></div>
@@ -857,6 +867,8 @@ function openCard(id, template) {
   const grid = $('#photoGrid', root);
   const drawPhotos = () => {
     if (!grid) return;
+    const rank = k => { const i = KIND_ORDER.indexOf(k); return i < 0 ? 99 : i; };
+    photos.sort((a, b) => rank(a.kind) - rank(b.kind)); // 正面在前、背面在後
     grid.innerHTML = photos.length ? photos.map((p, i) => `<figure>
         ${photoImg(p, `alt="${esc(PHOTO_KINDS[p.kind] || '')}" data-view="${i}"`)}
         <figcaption>${esc(PHOTO_KINDS[p.kind] || '照片')}${p.path ? '' : '（連結）'}</figcaption>
@@ -876,6 +888,8 @@ function openCard(id, template) {
       status.textContent = `上傳中 ${i + 1}/${files.length}…`;
       try {
         const p = await uploadPhoto(c.id, inp.dataset.upload, f);
+        // 每個位置（例如「卡片正面」）只放一張：舊的換掉
+        for (let j = photos.length - 1; j >= 0; j--) if (photos[j].kind === p.kind) removed.push(...photos.splice(j, 1));
         uploaded.push(p); photos.push(p);
         if (committed || !dlg.open) { deletePhotos([p]); continue; } // 上傳期間對話框被關掉了
         drawPhotos();
@@ -987,7 +1001,7 @@ function openSubs() {
   const root = openDialog(`
     <h2>送件批次</h2>
     <p class="muted">同一次送出去的卡片放在同一個批次，就能一次幫整批填日期和費用。</p>
-    ${subs.length ? `<div class="scroll-x"><table class="list"><thead><tr><th>批次</th><th>代送</th><th>服務等級</th><th>張數</th><th>批次費用</th><th></th></tr></thead><tbody>
+    ${subs.length ? `<div class="scroll-x"><table class="list"><thead><tr><th>批次</th><th>代送</th><th>送鑑定方案</th><th>張數</th><th>批次費用</th><th></th></tr></thead><tbody>
       ${subs.map(s => `<tr><td><b>${esc(s.name)}</b>${s.psaOrderNo ? `<div class="sub">PSA #${esc(s.psaOrderNo)}</div>` : ''}</td><td>${esc(s.agent || '直送')}</td><td>${esc(s.service)}</td><td>${count(s.id)}</td>
         <td>${subFees(s) ? money(subFees(s)) : ''}</td>
         <td><button type="button" class="small" data-edit="${esc(s.id)}">編輯</button></td></tr>`).join('')}
@@ -1013,7 +1027,7 @@ function openSubEdit(id) {
     <div class="form-grid">
       <label class="span2">批次名稱 *<input name="name" value="${esc(s.name)}" placeholder="例：2026-12 PSA Value 第1批"></label>
       <label>代送<input name="agent" list="agentList" value="${esc(s.agent)}" placeholder="直送就留空"></label>
-      <label>服務等級<input name="service" value="${esc(s.service)}" placeholder="Value / Regular / Express…"></label>
+      <label>送鑑定方案<input name="service" value="${esc(s.service)}" placeholder="Value / Regular / Express…"></label>
       <label>PSA 訂單號<input name="psaOrderNo" value="${esc(s.psaOrderNo)}"></label>
       <label>代送單號 / 備註<input name="note" value="${esc(s.note)}"></label>
       <label>運費（整批）<input name="shippingFee" value="${esc(s.shippingFee)}" inputmode="decimal" placeholder="${cur}"></label>
@@ -1030,9 +1044,9 @@ function openSubEdit(id) {
       <button type="button" class="primary" data-k="bulk"${n ? '' : ' disabled'}>套用</button>
     </div>
     <p class="muted small">日期留空再套用 = 清除這批卡片在該階段的日期。</p>
-    <h3>一次設定每張的送件費</h3>
+    <h3>一次設定每張的鑑定費</h3>
     <div class="bulk">
-      <label>每張送件費<input name="bFee" inputmode="decimal" placeholder="${cur}"></label>
+      <label>每張鑑定費<input name="bFee" inputmode="decimal" placeholder="${cur}"></label>
       <button type="button" class="primary" data-k="bulkFee"${n ? '' : ' disabled'}>套用到這批 ${n} 張</button>
     </div>`}
     <footer class="dlg-foot">
@@ -1082,7 +1096,7 @@ function openSubEdit(id) {
         const fee = v('bFee');
         state.data.cards.forEach(c => { if (c.submissionId === s.id) c.gradingFee = fee; });
         markDirty(); render();
-        toast(`已設定 ${n} 張卡片的送件費：${fee ? money(num(fee)) : '（清除）'}`);
+        toast(`已設定 ${n} 張卡片的鑑定費：${fee ? money(num(fee)) : '（清除）'}`);
         break;
       }
     }
@@ -1285,12 +1299,12 @@ const CSV_CARD = [
 const CSV_SUB = [
   ['subName', ['批次']],
   ['agent', ['代送']],
-  ['service', ['服務等級']],
+  ['service', ['送鑑定方案', '服務等級', '方案']],
   ['psaOrderNo', ['PSA 訂單號', 'PSA訂單號']],
 ];
 const CSV_CARD2 = [
   ['declaredValue', ['申報價值', 'Declared Value']],
-  ['gradingFee', ['送件費', 'Grading Fee']],
+  ['gradingFee', ['鑑定費', '送件費', 'Grading Fee']],
 ];
 const CSV_TAIL = [
   ['grade', ['卡片分數', '分數', 'Grade', 'Card Grade']],
@@ -1318,7 +1332,7 @@ function exportCsv() {
 function downloadTemplate() {
   const head = csvHeader();
   const ex = head.map(h => ({ '球員': 'Shohei Ohtani', '卡片名稱': 'Rookie Auto', '年份': '2018', '系列': 'Topps Chrome', '卡號': '#150', '限量編號': '23/99', '簽名': 'Y',
-    '批次': '2026-12 Value 第1批', '代送': '代送A', '服務等級': 'Value', '送件費': '800' }[h] ?? ''));
+    '批次': '2026-12 Value 第1批', '代送': '代送A', '送鑑定方案': 'Value', '鑑定費': '800' }[h] ?? ''));
   const st = stages();
   if (st[0]) ex[head.indexOf(st[0].name)] = todayStr();
   download('psa-cards-template.csv', toCsv([head, ex]), 'text/csv;charset=utf-8');
