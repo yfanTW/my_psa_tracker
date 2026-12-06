@@ -569,6 +569,26 @@ function renderFilterOptions() {
 function noMatch() {
   return `<div class="empty"><p>沒有符合篩選條件的卡片。</p><button data-act="clearFilters">清除篩選</button></div>`;
 }
+// PSA 編號：點數字複製，旁邊的小圖示連到 PSA 官網的證書頁
+const LINK_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg>';
+const certDigits = v => String(v || '').replace(/\D/g, '');
+const psaCertUrl = v => (certDigits(v) ? `https://www.psacard.com/cert/${certDigits(v)}/psa` : '');
+function certCell(cert) {
+  if (!cert) return '';
+  const url = psaCertUrl(cert);
+  return `<span class="cert"><button type="button" class="cert-copy" data-act="copyCert" data-cert="${esc(cert)}" title="點一下複製">${esc(cert)}</button>` +
+    (url ? `<a class="psa-link" data-act="extlink" href="${esc(url)}" target="_blank" rel="noopener" title="在 PSA 網站查看">${LINK_ICON}</a>` : '') + '</span>';
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch { /* ignore */ }
+    ta.remove(); return ok;
+  }
+}
 function badges(c, gradePrefix = '') {
   return (c.limited ? `<span class="badge">${esc(c.limited)}</span>` : '') +
     (c.auto ? '<span class="badge auto">簽名</span>' : '') +
@@ -610,7 +630,7 @@ function tableRow(c) {
     <td class="num c-days">${daysCell(p)}</td>
     <td>${c.grade ? `<span class="badge grade">${esc(c.grade)}</span>` : ''}</td>
     <td>${c.autoGrade ? `<span class="badge grade-auto">${esc(c.autoGrade)}</span>` : ''}</td>
-    <td>${esc(c.certNo)}</td>
+    <td class="nowrap">${certCell(c.certNo)}</td>
     <td class="num">${num(c.gradingFee) ? money(num(c.gradingFee)) : ''}</td>
   </tr>`;
 }
@@ -641,6 +661,7 @@ function renderMobileList(cards) {
         <div class="t-title">${esc(cardName(c))}</div>
         <div class="sub">${esc(cardSub(c))}</div>
         <div class="badges">${badges(c, 'PSA ')}</div>
+        ${c.certNo ? `<div class="mcert">${certCell(c.certNo)}</div>` : ''}
         <div class="mstage"><b>${esc(p.stageName)}</b>${cur ? ` · ${esc(cur.slice(5).replace('-', '/'))}` : ''}${p.total != null ? ` · 共 ${p.total} 天` : ''}</div>
         <div class="dots" aria-hidden="true">${st.map((x, i) => `<i class="${c.dates[x.id] ? 'on' : ''}${i === p.lastIdx ? ' cur' : ''}"></i>`).join('')}</div>
         <div class="sub">${s ? esc(subLabel(s)) : '未分批'}</div>
@@ -671,6 +692,7 @@ function cardTile(c) {
     <div class="t-title">${esc(cardName(c))}</div>
     <div class="sub">${esc(cardSub(c))}</div>
     <div class="badges">${badges(c, 'PSA ')}</div>
+    ${c.certNo ? `<div class="tcert">${certCell(c.certNo)}</div>` : ''}
     <div class="t-foot"><span>${s ? esc(subLabel(s)) : ''}</span>
       <span>${cur ? esc(cur.slice(5).replace('-', '/')) : ''}${p.sinceLast != null ? ` · <span class="${stale ? 'stale' : ''}">${p.sinceLast} 天</span>` : ''}</span></div>
   </article>`;
@@ -834,7 +856,7 @@ function openCard(id, template) {
       <label>卡片分數<input name="grade" value="${esc(c.grade)}" placeholder="10 / 9 / AUTH…"></label>
       <label>簽名分數<input name="autoGrade" value="${esc(c.autoGrade)}" placeholder="簽名卡才需要，例：10"></label>
       <span class="hide-sm"></span>
-      <label class="span2">PSA 編號<input name="certNo" value="${esc(c.certNo)}" inputmode="numeric"></label>
+      <label class="span2">PSA 編號<span class="input-link"><input name="certNo" value="${esc(c.certNo)}" inputmode="numeric"><a class="psa-link" data-certlink target="_blank" rel="noopener" title="在 PSA 網站查看" href="${esc(psaCertUrl(c.certNo) || '#')}"${psaCertUrl(c.certNo) ? '' : ' hidden'}>${LINK_ICON}</a></span></label>
       <div class="psa-fetch"><button type="button" data-k="psa" title="用 PSA 編號從 PSA 帶入資料和圖片">從 PSA 抓取</button></div>
     </div>
     <h3>各階段日期 <span class="muted">（沒記錄到就留空）</span></h3>
@@ -863,6 +885,13 @@ function openCard(id, template) {
 
   // 沒按確定就關掉 → 把這次上傳的照片刪掉，避免 repo 裡留下沒人用的檔案
   dlgOnClose = () => { if (!committed && uploaded.length) deletePhotos(uploaded); };
+
+  const certInput = $('[name=certNo]', root), certLink = $('a[data-certlink]', root);
+  certInput.addEventListener('input', () => {
+    const url = psaCertUrl(certInput.value);
+    certLink.hidden = !url;
+    if (url) certLink.href = url;
+  });
 
   const grid = $('#photoGrid', root);
   const drawPhotos = () => {
@@ -1556,6 +1585,8 @@ main.addEventListener('click', e => {
     case 'importCsv': pickCsv(); break;
     case 'settings': openSettings(!settings); break;
     case 'sample': loadSample(); break;
+    case 'copyCert': copyText(t.dataset.cert).then(ok => toast(ok ? `已複製 PSA 編號 ${t.dataset.cert}` : '複製失敗，請手動選取', ok ? '' : 'err')); break;
+    case 'extlink': break; // 讓連結自己開新分頁，不要觸發「編輯卡片」
     case 'clearFilters': state.filters = { q: '', status: '', sub: '', agent: '' }; saveFilters(); render(); break;
   }
 });
