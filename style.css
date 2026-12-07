@@ -1,10 +1,10 @@
 :root {
   /* 淺色（預設配色：PSA 紅）。底色和卡片都不是純白，比較不刺眼 */
-  --bg: #e9ecf0;
-  --panel: #f7f8fa;
-  --text: #232a36;
-  --muted: #646d80;
-  --line: #d9dde4;
+  --bg: #e2e5ea;
+  --panel: #f9fafb;
+  --text: #141922;
+  --muted: #4f5768;
+  --line: #c9ced7;
   --accent: #c8102e;        /* 主色：品牌與主要按鈕 */
   --on-accent: #ffffff;     /* 主色上的文字 */
   --series: #3d6fd6;        /* 圖表資料色（單一系列） */
@@ -21,7 +21,7 @@
 }
 /* 深色：不是純黑，用帶一點藍的深灰 */
 :root[data-mode="dark"] {
-  --bg: #1c1f25; --panel: #262a32; --text: #dde1e8; --muted: #9aa1b0; --line: #383d48;
+  --bg: #16181d; --panel: #262a32; --text: #eef0f4; --muted: #b0b6c3; --line: #454b58;
   --accent: #ff5c6f; --on-accent: #1c1f25; --series: #7ea3f2; --ok: #4fd18b; --ok-soft: #1d3a2c;
   --warn-soft: #3d3520; --gold: #ffc94d; --gold-soft: #3d3420;
   --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05; --cat-5: #e24d8b; --cat-6: #9887ef;
@@ -29,16 +29,16 @@
   color-scheme: dark;
 }
 /* ---- 其他配色：只換底色、卡片、文字、線條和主色 ---- */
-:root[data-palette="navy"] { --bg: #e7ecf3; --panel: #f6f8fb; --text: #1f2a3c; --muted: #5f6c82; --line: #d3dbe7; --accent: #1f5fbf; }
-:root[data-palette="navy"][data-mode="dark"] { --bg: #18202b; --panel: #212b38; --text: #dbe3ee; --muted: #94a1b5; --line: #334051; --accent: #6aa2ff; --on-accent: #18202b; }
-:root[data-palette="forest"] { --bg: #e6ece7; --panel: #f5f8f5; --text: #1f2b24; --muted: #5f6f65; --line: #d1dcd4; --accent: #1d7348; }
-:root[data-palette="forest"][data-mode="dark"] { --bg: #19201c; --panel: #222b25; --text: #dbe6de; --muted: #95a59a; --line: #34413a; --accent: #5ccf94; --on-accent: #19201c; }
-:root[data-palette="sand"] { --bg: #ede8df; --panel: #f9f6f0; --text: #2d2822; --muted: #766c60; --line: #ddd5c7; --accent: #a84c17; }
-:root[data-palette="sand"][data-mode="dark"] { --bg: #211e1a; --panel: #2b2722; --text: #e6dfd4; --muted: #a59a8b; --line: #3e3831; --accent: #f29559; --on-accent: #211e1a; }
-:root[data-palette="violet"] { --bg: #eae9f2; --panel: #f8f7fc; --text: #262338; --muted: #686480; --line: #d9d6e6; --accent: #6b46c1; }
-:root[data-palette="violet"][data-mode="dark"] { --bg: #1d1b26; --panel: #272431; --text: #e0dcec; --muted: #a29db5; --line: #3b3748; --accent: #ad91f7; --on-accent: #1d1b26; }
-:root[data-palette="slate"] { --bg: #e8e9eb; --panel: #f6f6f7; --text: #24262b; --muted: #676b74; --line: #d6d8dc; --accent: #3f4652; }
-:root[data-palette="slate"][data-mode="dark"] { --bg: #1e1f22; --panel: #28292d; --text: #dfe0e3; --muted: #9d9fa6; --line: #3a3c41; --accent: #c3c7cf; --on-accent: #1e1f22; }
+:root[data-palette="navy"] { --bg: #e0e6ee; --panel: #f8fafc; --text: #121c2c; --muted: #4c5a70; --line: #c5cfdd; --accent: #1f5fbf; }
+:root[data-palette="navy"][data-mode="dark"] { --bg: #121922; --panel: #212b38; --text: #edf2f8; --muted: #aab6c8; --line: #3f4d60; --accent: #6aa2ff; --on-accent: #18202b; }
+:root[data-palette="forest"] { --bg: #dfe6e0; --panel: #f7faf7; --text: #121c16; --muted: #4c5c52; --line: #c3d0c6; --accent: #1d7348; }
+:root[data-palette="forest"][data-mode="dark"] { --bg: #131915; --panel: #222b25; --text: #ecf3ee; --muted: #a9b8ae; --line: #404e46; --accent: #5ccf94; --on-accent: #19201c; }
+:root[data-palette="sand"] { --bg: #e7e1d6; --panel: #fbf9f4; --text: #1f1a14; --muted: #605649; --line: #d3cab9; --accent: #a84c17; }
+:root[data-palette="sand"][data-mode="dark"] { --bg: #1a1714; --panel: #2b2722; --text: #f3ede4; --muted: #b8ad9d; --line: #4a433a; --accent: #f29559; --on-accent: #211e1a; }
+:root[data-palette="violet"] { --bg: #e3e2ee; --panel: #faf9fd; --text: #18152a; --muted: #545070; --line: #cdc9dd; --accent: #6b46c1; }
+:root[data-palette="violet"][data-mode="dark"] { --bg: #16141e; --panel: #272431; --text: #efecf7; --muted: #b4afc7; --line: #474257; --accent: #ad91f7; --on-accent: #1d1b26; }
+:root[data-palette="slate"] { --bg: #e1e2e5; --panel: #f8f8f9; --text: #16181c; --muted: #53575f; --line: #c9ccd1; --accent: #3f4652; }
+:root[data-palette="slate"][data-mode="dark"] { --bg: #17181a; --panel: #28292d; --text: #eeeff1; --muted: #b0b2b8; --line: #46484e; --accent: #c3c7cf; --on-accent: #1e1f22; }
 #btnTheme { padding: 6px 9px; line-height: 1; }
 * { box-sizing: border-box; }
 html, body { margin: 0; }

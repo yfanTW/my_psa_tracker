@@ -1887,12 +1887,12 @@ mobileMQ.addEventListener('change', () => { if (state.view === 'table') render()
 const MODES = { auto: ['🌓', '自動（跟系統）'], light: ['☀️', '淺色'], dark: ['🌙', '深色'] };
 // [id, 名稱, 淺色的底色 / 主色, 深色的底色 / 主色]（只用來畫選單裡的色塊，真正的顏色在 style.css）
 const PALETTES = [
-  ['psa', 'PSA 紅', '#e9ecf0', '#c8102e', '#1c1f25', '#ff5c6f'],
-  ['navy', '海軍藍', '#e7ecf3', '#1f5fbf', '#18202b', '#6aa2ff'],
-  ['forest', '森林綠', '#e6ece7', '#1d7348', '#19201c', '#5ccf94'],
-  ['sand', '暖米色', '#ede8df', '#a84c17', '#211e1a', '#f29559'],
-  ['violet', '薰衣草紫', '#eae9f2', '#6b46c1', '#1d1b26', '#ad91f7'],
-  ['slate', '石墨灰', '#e8e9eb', '#3f4652', '#1e1f22', '#c3c7cf'],
+  ['psa', 'PSA 紅', '#e2e5ea', '#c8102e', '#16181d', '#ff5c6f'],
+  ['navy', '海軍藍', '#e0e6ee', '#1f5fbf', '#121922', '#6aa2ff'],
+  ['forest', '森林綠', '#dfe6e0', '#1d7348', '#131915', '#5ccf94'],
+  ['sand', '暖米色', '#e7e1d6', '#a84c17', '#1a1714', '#f29559'],
+  ['violet', '薰衣草紫', '#e3e2ee', '#6b46c1', '#16141e', '#ad91f7'],
+  ['slate', '石墨灰', '#e1e2e5', '#3f4652', '#17181a', '#c3c7cf'],
 ];
 const darkMQ = matchMedia('(prefers-color-scheme: dark)');
 let theme = MODES[localStorage.getItem('psa.theme')] ? localStorage.getItem('psa.theme') : 'auto';
