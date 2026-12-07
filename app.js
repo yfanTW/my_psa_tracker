@@ -1883,25 +1883,50 @@ main.addEventListener('dragstart', hidePreview);
 
 mobileMQ.addEventListener('change', () => { if (state.view === 'table') render(); });
 
-// 主題：自動（跟系統）→ 淺色 → 深色
-const THEMES = { auto: ['🌓', '自動（跟系統）'], light: ['☀️', '淺色'], dark: ['🌙', '深色'] };
-function applyTheme(t) {
-  if (t === 'light' || t === 'dark') { document.documentElement.dataset.theme = t; localStorage.setItem('psa.theme', t); }
-  else { delete document.documentElement.dataset.theme; localStorage.removeItem('psa.theme'); t = 'auto'; }
-  const [icon, name] = THEMES[t];
-  const b = $('#btnTheme');
-  b.textContent = icon;
-  b.title = `外觀：${name}（點一下切換）`;
-  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  $('meta[name=theme-color]').content = dark ? '#1d2027' : '#c8102e';
-  return t;
+// 外觀：自動（跟系統）/ 淺色 / 深色，加上配色
+const MODES = { auto: ['🌓', '自動（跟系統）'], light: ['☀️', '淺色'], dark: ['🌙', '深色'] };
+// [id, 名稱, 淺色的底色 / 主色, 深色的底色 / 主色]（只用來畫選單裡的色塊，真正的顏色在 style.css）
+const PALETTES = [
+  ['psa', 'PSA 紅', '#e9ecf0', '#c8102e', '#1c1f25', '#ff5c6f'],
+  ['navy', '海軍藍', '#e7ecf3', '#1f5fbf', '#18202b', '#6aa2ff'],
+  ['forest', '森林綠', '#e6ece7', '#1d7348', '#19201c', '#5ccf94'],
+  ['sand', '暖米色', '#ede8df', '#a84c17', '#211e1a', '#f29559'],
+  ['violet', '薰衣草紫', '#eae9f2', '#6b46c1', '#1d1b26', '#ad91f7'],
+  ['slate', '石墨灰', '#e8e9eb', '#3f4652', '#1e1f22', '#c3c7cf'],
+];
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+let theme = MODES[localStorage.getItem('psa.theme')] ? localStorage.getItem('psa.theme') : 'auto';
+let palette = PALETTES.some(p => p[0] === localStorage.getItem('psa.palette')) ? localStorage.getItem('psa.palette') : 'psa';
+function applyTheme() {
+  const root = document.documentElement;
+  if (theme === 'auto') localStorage.removeItem('psa.theme'); else localStorage.setItem('psa.theme', theme);
+  if (palette === 'psa') { localStorage.removeItem('psa.palette'); delete root.dataset.palette; }
+  else { localStorage.setItem('psa.palette', palette); root.dataset.palette = palette; }
+  const dark = theme === 'dark' || (theme === 'auto' && darkMQ.matches);
+  root.dataset.mode = dark ? 'dark' : 'light';
+  const [icon, name] = MODES[theme];
+  const pal = PALETTES.find(p => p[0] === palette);
+  $('#btnTheme').textContent = icon;
+  $('#btnTheme').title = `外觀：${name} · 配色：${pal[1]}`;
+  $('meta[name=theme-color]').content = dark ? pal[4] : pal[3];
+  $('#themePop').innerHTML = `
+    <div class="tp-title">外觀</div>
+    <div class="tp-modes">${Object.entries(MODES).map(([k, [ic, nm]]) => `<button type="button" data-mode="${k}" class="${k === theme ? 'on' : ''}">${ic} ${nm.replace('（跟系統）', '')}</button>`).join('')}</div>
+    <div class="tp-title">配色</div>
+    <div class="tp-pals">${PALETTES.map(([id, nm, lb, la, db, da]) => `<button type="button" data-palette="${id}" class="${id === palette ? 'on' : ''}" title="${nm}">
+      <span class="sw2" style="background:${dark ? db : lb}"><i style="background:${dark ? da : la}"></i></span>${nm}</button>`).join('')}</div>`;
 }
-let theme = applyTheme(localStorage.getItem('psa.theme') || 'auto');
-$('#btnTheme').onclick = () => {
-  theme = applyTheme({ auto: 'light', light: 'dark', dark: 'auto' }[theme]);
-  toast(`外觀：${THEMES[theme][1]}`);
+applyTheme();
+$('#themePop').onclick = e => {
+  e.stopPropagation(); // 選單內容會重畫，不要讓「點外面就關閉」誤判
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.mode) theme = b.dataset.mode;
+  if (b.dataset.palette) palette = b.dataset.palette;
+  applyTheme();
+  render(); // 圖表等用到顏色的地方重畫
 };
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(theme));
+darkMQ.addEventListener('change', applyTheme);
 
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }

@@ -1,41 +1,44 @@
 :root {
-  --bg: #f5f6f8;
-  --panel: #ffffff;
-  --text: #1d2330;
-  --muted: #6b7385;
-  --line: #e2e5ea;
-  --accent: #c8102e;        /* PSA 紅：品牌與主要按鈕 */
+  /* 淺色（預設配色：PSA 紅）。底色和卡片都不是純白，比較不刺眼 */
+  --bg: #e9ecf0;
+  --panel: #f7f8fa;
+  --text: #232a36;
+  --muted: #646d80;
+  --line: #d9dde4;
+  --accent: #c8102e;        /* 主色：品牌與主要按鈕 */
+  --on-accent: #ffffff;     /* 主色上的文字 */
   --series: #3d6fd6;        /* 圖表資料色（單一系列） */
   /* 圓餅圖的分類色（固定順序，不循環） */
   --cat-1: #257de0; --cat-2: #f47230; --cat-3: #00b894; --cat-4: #f2a600; --cat-5: #ee7fac; --cat-6: #6a4ce2;
   --ok: #1a7f4b;
-  --ok-soft: #e3f5ea;
-  --warn-soft: #fff6dc;
+  --ok-soft: #dcefe3;
+  --warn-soft: #f8efd2;
   --gold: #8a5f00;
-  --gold-soft: #fff1cc;
+  --gold-soft: #f5e8c4;
   --radius: 8px;
-  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.05);
+  --shadow: 0 1px 2px rgba(20,30,50,.06), 0 2px 8px rgba(20,30,50,.05);
   color-scheme: light;
 }
-/* 深色模式：手動選「深色」，或選「自動」且系統是深色 */
-:root[data-theme="dark"] {
-  --bg: #14161b; --panel: #1d2027; --text: #e7e9ee; --muted: #9aa1b1; --line: #2e323c;
-  --accent: #ff4d63; --series: #7ea3f2; --ok: #4fd18b; --ok-soft: #173326;
-  --warn-soft: #3a321a; --gold: #ffc94d; --gold-soft: #3a311a;
+/* 深色：不是純黑，用帶一點藍的深灰 */
+:root[data-mode="dark"] {
+  --bg: #1c1f25; --panel: #262a32; --text: #dde1e8; --muted: #9aa1b0; --line: #383d48;
+  --accent: #ff5c6f; --on-accent: #1c1f25; --series: #7ea3f2; --ok: #4fd18b; --ok-soft: #1d3a2c;
+  --warn-soft: #3d3520; --gold: #ffc94d; --gold-soft: #3d3420;
   --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05; --cat-5: #e24d8b; --cat-6: #9887ef;
-  --shadow: 0 1px 2px rgba(0,0,0,.4);
+  --shadow: 0 1px 2px rgba(0,0,0,.35);
   color-scheme: dark;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #14161b; --panel: #1d2027; --text: #e7e9ee; --muted: #9aa1b1; --line: #2e323c;
-    --accent: #ff4d63; --series: #7ea3f2; --ok: #4fd18b; --ok-soft: #173326;
-    --warn-soft: #3a321a; --gold: #ffc94d; --gold-soft: #3a311a;
-    --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05; --cat-5: #e24d8b; --cat-6: #9887ef;
-    --shadow: 0 1px 2px rgba(0,0,0,.4);
-    color-scheme: dark;
-  }
-}
+/* ---- 其他配色：只換底色、卡片、文字、線條和主色 ---- */
+:root[data-palette="navy"] { --bg: #e7ecf3; --panel: #f6f8fb; --text: #1f2a3c; --muted: #5f6c82; --line: #d3dbe7; --accent: #1f5fbf; }
+:root[data-palette="navy"][data-mode="dark"] { --bg: #18202b; --panel: #212b38; --text: #dbe3ee; --muted: #94a1b5; --line: #334051; --accent: #6aa2ff; --on-accent: #18202b; }
+:root[data-palette="forest"] { --bg: #e6ece7; --panel: #f5f8f5; --text: #1f2b24; --muted: #5f6f65; --line: #d1dcd4; --accent: #1d7348; }
+:root[data-palette="forest"][data-mode="dark"] { --bg: #19201c; --panel: #222b25; --text: #dbe6de; --muted: #95a59a; --line: #34413a; --accent: #5ccf94; --on-accent: #19201c; }
+:root[data-palette="sand"] { --bg: #ede8df; --panel: #f9f6f0; --text: #2d2822; --muted: #766c60; --line: #ddd5c7; --accent: #a84c17; }
+:root[data-palette="sand"][data-mode="dark"] { --bg: #211e1a; --panel: #2b2722; --text: #e6dfd4; --muted: #a59a8b; --line: #3e3831; --accent: #f29559; --on-accent: #211e1a; }
+:root[data-palette="violet"] { --bg: #eae9f2; --panel: #f8f7fc; --text: #262338; --muted: #686480; --line: #d9d6e6; --accent: #6b46c1; }
+:root[data-palette="violet"][data-mode="dark"] { --bg: #1d1b26; --panel: #272431; --text: #e0dcec; --muted: #a29db5; --line: #3b3748; --accent: #ad91f7; --on-accent: #1d1b26; }
+:root[data-palette="slate"] { --bg: #e8e9eb; --panel: #f6f6f7; --text: #24262b; --muted: #676b74; --line: #d6d8dc; --accent: #3f4652; }
+:root[data-palette="slate"][data-mode="dark"] { --bg: #1e1f22; --panel: #28292d; --text: #dfe0e3; --muted: #9d9fa6; --line: #3a3c41; --accent: #c3c7cf; --on-accent: #1e1f22; }
 #btnTheme { padding: 6px 9px; line-height: 1; }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
@@ -51,7 +54,7 @@ button, label.btn, .menu > summary {
 }
 button:hover:not(:disabled), label.btn:hover, .menu > summary:hover { border-color: var(--muted); }
 button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.primary:hover:not(:disabled) { filter: brightness(1.08); border-color: var(--accent); }
 button.danger { color: var(--accent); }
 button.small { padding: 2px 8px; font-size: 12px; }
@@ -108,7 +111,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 /* 篩選 / 排序 */
 #filterMenu > summary { cursor: pointer; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); white-space: nowrap; }
 #filterMenu[open] > summary { border-color: var(--text); }
-.count-badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 12px; line-height: 18px; text-align: center; }
+.count-badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 12px; line-height: 18px; text-align: center; }
 .filter-pop { left: 0; right: auto; width: 360px; padding: 12px; gap: 10px; }
 .filter-pop .fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
 .filter-pop label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
@@ -138,7 +141,7 @@ main { padding: 0 16px 40px; padding-bottom: max(40px, env(safe-area-inset-botto
   background: var(--bg); border: 1px solid var(--line); margin-right: 4px; white-space: nowrap;
 }
 .badge.auto { background: var(--gold-soft); border-color: transparent; color: var(--gold); }
-.badge.grade { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
+.badge.grade { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
 .badge.plan { background: color-mix(in srgb, var(--series) 14%, var(--panel)); border-color: transparent; }
 .badge.grade-auto { background: var(--gold); border-color: transparent; color: var(--panel); font-weight: 600; }
 /* 分數 + 等級名稱 */
@@ -375,7 +378,7 @@ img.zoomable { cursor: zoom-in; }
   opacity: 0; pointer-events: none; transition: .2s; z-index: 200; max-width: 90vw;
 }
 #toast.show { opacity: 1; transform: translateX(-50%); }
-#toast.err { background: var(--accent); color: #fff; }
+#toast.err { background: var(--accent); color: var(--on-accent); }
 
 /* ---------- 手機 ---------- */
 @media (max-width: 720px) {
@@ -431,11 +434,8 @@ table.grid th.c-grade, table.grid td.c-grade { text-align: center; }
 :root {
   --ph-notstarted: #c9ced8; --ph-agent: #92b3ee; --ph-psa: #5f8ce3; --ph-return: #3366cc; --ph-done: #1d3f8a;
 }
-:root[data-theme="dark"] {
+:root[data-mode="dark"] {
   --ph-notstarted: #454b57; --ph-agent: #3a5fa6; --ph-psa: #4f7fdc; --ph-return: #7ea6ef; --ph-done: #b4cdf6;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --ph-notstarted: #454b57; --ph-agent: #3a5fa6; --ph-psa: #4f7fdc; --ph-return: #7ea6ef; --ph-done: #b4cdf6; }
 }
 .ph-notstarted { background: var(--ph-notstarted); } .ph-agent { background: var(--ph-agent); } .ph-psa { background: var(--ph-psa); }
 .ph-return { background: var(--ph-return); } .ph-done { background: var(--ph-done); }
@@ -473,4 +473,19 @@ table.grid th.c-grade, table.grid td.c-grade { text-align: center; }
   .batchview { padding: 10px; }
   .batch-list { grid-template-columns: 1fr; }
   .bc-facts { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* ---------- 外觀與配色選單 ---------- */
+#themeMenu > summary { padding: 6px 9px; line-height: 1; }
+.theme-pop { width: 260px; padding: 10px; gap: 6px; }
+.tp-title { font-size: 11px; color: var(--muted); margin: 2px 2px 0; }
+.tp-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 6px; }
+.tp-modes button { padding: 6px 4px; font-size: 13px; text-align: center; border: 1px solid var(--line); }
+.tp-pals { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.theme-pop .tp-pals button { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 13px; border: 1px solid var(--line); }
+.theme-pop button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.sw2 { width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--line); display: grid; place-items: center; flex: none; }
+.sw2 i { width: 10px; height: 10px; border-radius: 50%; display: block; }
+@media (max-width: 640px) {
+  .theme-pop { position: fixed; left: 12px; right: 12px; top: auto; margin-top: 4px; width: auto; }
 }
