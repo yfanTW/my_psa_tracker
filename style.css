@@ -489,3 +489,6 @@ table.grid th.c-grade, table.grid td.c-grade { text-align: center; }
 @media (max-width: 640px) {
   .theme-pop { position: fixed; left: 12px; right: 12px; top: auto; margin-top: 4px; width: auto; }
 }
+
+/* 手機卡片列表：卡在目前階段幾天 */
+.mstage .since { display: inline-block; font-size: 12px; padding: 0 7px; border-radius: 999px; background: var(--warn-soft); color: var(--text); white-space: nowrap; }

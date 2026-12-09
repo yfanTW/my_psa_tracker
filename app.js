@@ -723,7 +723,8 @@ function renderMobileList(cards) {
         <div class="badges">${badges(c)}</div>
         ${c.certNo ? `<div class="mcert">${certCell(c.certNo)}</div>` : ''}
         <div class="mpay">${payTag(c)}</div>
-        <div class="mstage"><b>${esc(p.stageName)}</b>${cur ? ` · ${esc(cur.slice(5).replace('-', '/'))}` : ''}${p.total != null ? ` · 共 ${p.total} 天` : ''}</div>
+        <div class="mstage"><b>${esc(p.stageName)}</b>${cur ? ` · ${esc(cur.slice(5).replace('-', '/'))}` : ''}${p.total != null ? ` · 共 ${p.total} 天` : ''}
+          ${p.done ? ' <span class="badge done">完成</span>' : p.sinceLast != null ? ` <span class="since">此階段 ${p.sinceLast} 天</span>` : ''}</div>
         <div class="dots" aria-hidden="true">${st.map((x, i) => `<i class="${c.dates[x.id] ? 'on' : ''}${i === p.lastIdx ? ' cur' : ''}"></i>`).join('')}</div>
         <div class="sub">${s ? esc(subLabel(s)) : '未分批'}</div>
       </div></article>`;
