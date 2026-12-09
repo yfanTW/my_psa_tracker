@@ -492,3 +492,14 @@ table.grid th.c-grade, table.grid td.c-grade { text-align: center; }
 
 /* 手機卡片列表：卡在目前階段幾天 */
 .mstage .since { display: inline-block; font-size: 12px; padding: 0 7px; border-radius: 999px; background: var(--warn-soft); color: var(--text); white-space: nowrap; }
+
+/* 手機上方列：主題圖示縮小，跟標題、儲存放在同一行 */
+@media (max-width: 720px) {
+  .topbar { flex-wrap: wrap; row-gap: 4px; }
+  .topbar h1 { flex: none; }
+  .topbar .spacer { flex: 1 1 0; min-width: 0; }
+  .topbar .sync { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+  #themeMenu { flex: none; order: 0; } /* 工具列的 .menu 在手機上排到最後，這個不要 */
+  #themeMenu > summary { padding: 3px 5px; font-size: 13px; border-color: transparent; background: transparent; }
+  #btnSave { flex: none; padding: 5px 12px; }
+}
